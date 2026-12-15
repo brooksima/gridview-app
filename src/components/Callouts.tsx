@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { MATERIAL } from '../lib/rusComponents';
 
 /** One label: a leader line from a tag at the side of the photo to a dot on one component, the way RUS
  *  construction drawings label every part ("a" pin insulator, "g" crossarm, "cu" brace …). */
@@ -29,12 +30,19 @@ export function numberCallouts<T extends Callout>(cs: T[]): (T & { n: number })[
   const [l, r] = splitSides(cs);
   return [...l.sort((a, b) => a.y - b.y), ...r.sort((a, b) => a.y - b.y)].map((c, i) => ({ ...c, n: i + 1 }));
 }
-export const fullText = (c: Callout) => c.component ? c.code + ' · ' + c.component + (c.letter ? ' (' + c.letter + ')' : '') : c.code;
-const shortText = (c: Callout) => {
-  if (!c.component) return c.code;
-  if (c.letter) return c.code + ' ' + c.letter;
-  if (c.kind === 'wire' || c.kind === 'splice') return c.code;
-  return c.code + ' ' + c.component.split(/[\s(,-]/)[0];
+/** The part's name: the material name from the unit's RUS drawing table when it has an item letter. */
+export const partName = (c: Callout) => (c.letter && MATERIAL[c.letter]) || c.component || (c.kind === 'wire' ? 'Wire' : c.kind === 'splice' ? 'Splice' : 'Whole unit');
+export const fullText = (c: Callout) => (c.kind === 'rus_unit' || !c.kind ? c.code + ' · ' : '') + (c.letter ? c.letter + ' · ' : '') + partName(c);
+/** Tag text. The unit code appears once per assembly (on its first tag); other tags show just the item letter and part. */
+const tagText = (c: Callout, lv: CalloutLevel, first: boolean) => {
+  const unit = c.kind === 'wire' || c.kind === 'splice' ? '' : c.code;
+  const head = first && unit ? unit + '  ' : '';
+  if (c.kind === 'wire' || c.kind === 'splice') return lv === 'full' ? c.code + ' · ' + (c.component ?? '') : c.code;
+  if (!c.component && !c.letter) return unit;
+  const nm = partName(c);
+  if (lv === 'full') return head + (c.letter ? c.letter + ' · ' : '') + nm;
+  const brief = c.letter ?? nm.split(/[\s(,-]/)[0];
+  return lv === 'short' ? head + brief : brief;
 };
 
 type Props = {
@@ -93,6 +101,7 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
   const act = new Set(active == null ? [] : Array.isArray(active) ? active : [active]);
 
   const numbered = numberCallouts(callouts);
+  const firstOf = new Set<string>(); { const seen = new Set<string>(); numbered.forEach((c) => { if (!seen.has(c.code)) { seen.add(c.code); firstOf.add(c.id); } }); }
   const base = (W && H ? numbered : []).map((c) => {
     const cx = drag?.id === c.id ? drag.x : c.x, cy = drag?.id === c.id ? drag.y : c.y;
     return { ...c, ax: ox + cx * dw, ay: oy + cy * dh };
@@ -107,7 +116,7 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
     const fs = lv === 'num' ? Math.max(11, fs0 - 1) : fs0;
     const th = Math.round(fs * (lv === 'num' ? 1.6 : 1.7));
     const gap = lv === 'num' ? 3 : 4;
-    const text = (c: Callout & { n: number }) => (lv === 'full' ? c.n + '  ' + fullText(c) : lv === 'short' ? c.n + ' ' + shortText(c) : String(c.n));
+    const text = (c: Callout & { n: number }) => tagText(c, lv, firstOf.has(c.id));
     const tw = (c: Callout & { n: number }) => Math.max(th, Math.round(text(c).length * fs * 0.6 + fs * 1.1));
     return { fs, th, gap, text, tw };
   };
@@ -174,20 +183,34 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
   </svg>;
 }
 
-/** The numbered parts list that goes with the photo, like the material table on an RUS drawing. */
-export function CalloutLegend({ callouts, active, onPick, className = '' }: { callouts: Callout[]; active?: string | null; onPick?: (id: string | null) => void; className?: string }) {
-  const rows = numberCallouts(callouts).sort((a, b) => a.n - b.n);
+/** The parts list that goes with the photo, laid out like the material table on an RUS drawing:
+ *  one block per unit, one row per item letter (with how many are labeled on this photo). */
+export function CalloutLegend({ callouts, active, onPick, className = '' }: { callouts: Callout[]; active?: string[] | null; onPick?: (ids: string[] | null) => void; className?: string }) {
+  const rows = numberCallouts(callouts);
   if (!rows.length) return null;
+  const groups: { code: string; items: { key: string; letter: string | null; name: string; ids: string[]; sug: boolean }[] }[] = [];
+  rows.forEach((r) => {
+    let g = groups.find((x) => x.code === r.code); if (!g) groups.push(g = { code: r.code, items: [] });
+    const name = partName(r), key = (r.letter ?? '') + '|' + name;
+    const it = g.items.find((x) => x.key === key);
+    if (it) { it.ids.push(r.id); it.sug ||= !!r.suggested; } else g.items.push({ key, letter: r.letter ?? null, name, ids: [r.id], sug: !!r.suggested });
+  });
+  const ord = (l: string | null) => (l ? LETTER_ORDER.indexOf(l.split('-')[0]) : 999);
+  groups.forEach((g) => g.items.sort((a, b) => ord(a.letter) - ord(b.letter)));
+  const on = new Set(active ?? []);
   return <div className={'colegend ' + className} aria-label="Labeled parts">
-    <div className="clg">
-      {rows.map((r) => <button type="button" key={r.id} className={'clr' + (active === r.id ? ' on' : '') + (r.suggested ? ' sug' : '')}
-        onClick={(e) => { e.stopPropagation(); onPick?.(active === r.id ? null : r.id); }}>
-        <i>{r.n}</i><b className="clc">{r.code}</b><span>{r.component || (r.kind === 'wire' ? 'Wire' : r.kind === 'splice' ? 'Splice' : 'Whole unit')}</span>{r.letter && <em>{r.letter}</em>}
-      </button>)}
-    </div>
-    <p className="clg-note">Letters are the item letters used on RUS construction drawings.</p>
+    {groups.map((g) => <div className="clg" key={g.code}>
+      <b className="clg-h">{g.code === 'Wire' || g.code === 'Splice' ? g.code : 'Unit ' + g.code}</b>
+      {g.items.map((it) => { const sel = it.ids.some((i) => on.has(i));
+        return <button type="button" key={it.key} className={'clr' + (sel ? ' on' : '') + (it.sug ? ' sug' : '')}
+          onClick={(e) => { e.stopPropagation(); onPick?.(sel ? null : it.ids); }}>
+          <i>{it.letter ?? '•'}</i><span>{it.name}</span>{it.ids.length > 1 && <em>×{it.ids.length}</em>}
+        </button>; })}
+    </div>)}
+    <p className="clg-note">Letters are the item letters from each unit's RUS construction drawing (RUS 1728F-804 material tables).</p>
   </div>;
 }
+const LETTER_ORDER = ['a', 'ea', 'eb', 'b', 'c', 'd', 'f', 'g', 'i', 'j', 'k', 'n', 'aa', 'bs', 'cm', 'cu', 'da', 'ec', 'ek'];
 
 const KEY = 'gv.labels';
 export const labelsOn = () => localStorage.getItem(KEY) !== '0';

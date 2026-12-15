@@ -38,3 +38,14 @@ export function partsFor(code: string, kind: 'rus_unit' | 'wire' | 'splice' = 'r
   if (/^N/.test(c)) return [SPOOL, UPSET, P(null, 'neutral clevis'), P(null, 'secondary rack')];
   return [];
 }
+
+/** Material names exactly as the RUS 1728F-804 drawing tables list them, keyed by item letter
+ *  (combined leaders like "c-d-ek" name the bolt stack). */
+export const MATERIAL: Record<string, string> = {
+  a: 'Insulator, pin type', ea: 'Insulator, post type', eb: 'Bracket, pole top', b: 'Pin, pole top, 20"',
+  c: 'Bolt, machine, 5/8"', 'c-d-ek': 'Bolt, machine 5/8" + washer + locknut', 'c-d': 'Bolt, machine 5/8" + washer', d: 'Washer, square', f: 'Pin, crossarm, steel',
+  'a-f': 'Insulator, pin type + crossarm pin', g: 'Crossarm, 8\'-0"', i: 'Bolt, carriage, 3/8"', 'i-ek': 'Bolt, carriage + locknut', j: 'Screw, lag, 1/2" x 4"',
+  k: 'Insulator, suspension', n: 'Bolt, double arming, 5/8"', 'n-d-ek': 'Bolt, double arming + washer + locknut', aa: 'Nut, eye, 5/8"', 'aa-ek': 'Nut, eye + locknut',
+  bs: 'Bolt, single upset', cm: 'Insulator, spool, 3"', cu: 'Brace, 28"', da: 'Bracket, insulated', ec: 'Bracket, offset neutral', ek: 'Locknut',
+  'd-ek': 'Washer, square + locknut',
+};

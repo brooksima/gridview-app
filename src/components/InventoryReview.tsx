@@ -10,7 +10,7 @@ import {
   type InvItem, type InvPole, type InvAnchor, WIRE_TYPES, STATUS_LABEL,
   ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, wireLabel, saveAnchor, deleteAnchor, toCallout,
 } from '../lib/inventory';
-import { partsFor, type Part } from '../lib/rusComponents';
+import { partsFor, MATERIAL, type Part } from '../lib/rusComponents';
 import Callouts, { CalloutLegend, LabelsToggle, useLabelsPref, type Callout } from './Callouts';
 import PhotoLightbox from './PhotoLightbox';
 import { loadCatalog, unitLookup, guessBulletin, descOf, type CatUnit } from '../lib/rusCatalog';
@@ -28,7 +28,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const [items, setItems] = useState<InvItem[]>(items0);
   const [anchors, setAnchors] = useState<InvAnchor[]>(anchors0);
   const [place, setPlace] = useState<Placing | null>(null); // label point being placed or moved
-  const [lgPick, setLgPick] = useState<string | null>(null);
+  const [lgPick, setLgPick] = useState<string[] | null>(null);
   const [partsOf, setPartsOf] = useState<string | null>(null); // item whose part chooser is open
   const [labels, setLabels] = useLabelsPref();
   const [units, setUnits] = useState<CatUnit[]>([]);
@@ -184,7 +184,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
         const isMine = place?.itemId === it.id;
         return <div className="ivb sm ivpt">
           {mine.length > 0 && <div className="ivpts">{mine.map((a) => <div className="ivptrow" key={a.id}>
-            <span className="ivptname">📍 {a.component ?? 'Whole unit'}{a.item_letter && <em>{a.item_letter}</em>}{a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</span>
+            <span className="ivptname">📍 {(a.item_letter && MATERIAL[a.item_letter]) || a.component || 'Whole unit'}{a.item_letter && <em>{a.item_letter}</em>}{a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</span>
             {place?.anchorId === a.id
               ? <><span className="ivpthint">Tap the new spot</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
               : <><button className="chg" disabled={pb} onClick={() => { setPlace({ itemId: it.id, anchorId: a.id }); setLabels(true); }}>Move</button>

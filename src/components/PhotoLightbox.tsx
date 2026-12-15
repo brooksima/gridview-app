@@ -9,7 +9,7 @@ export default function PhotoLightbox({ url, thumb, title, callouts, onClose, on
   onMove?: (id: string, x: number, y: number) => void; onPlace?: (x: number, y: number) => void; active?: string | string[] | null; hint?: string;
 }) {
   const [on, setOn] = useLabelsPref();
-  const [pick, setPick] = useState<string | null>(null);
+  const [pick, setPick] = useState<string[] | null>(null);
   const [list, setList] = useState(true);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
@@ -17,7 +17,7 @@ export default function PhotoLightbox({ url, thumb, title, callouts, onClose, on
   }, [onClose]);
   const show = on || !!onPlace;
   const legend = show && callouts.length > 0;
-  const act = pick ? [pick] : active ?? null;
+  const act = pick ?? active ?? null;
   return createPortal(<div className="plb" role="dialog" aria-label={title}>
     <div className="plb-bar">
       <b>{title}</b>
