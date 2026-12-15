@@ -91,7 +91,8 @@ export async function loadInventory(db: SupabaseClient) {
 export async function saveAnchor(db: SupabaseClient, itemId: string, photoId: string, x: number, y: number) {
   const c = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
   const { data, error } = await db.from('inventory_anchors').upsert({ item_id: itemId, photo_id: photoId, x: c(x), y: c(y) }, { onConflict: 'item_id,photo_id' }).select().single();
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(/row-level security|permission denied|42501/i.test(error.message + error.code)
+    ? 'Only the owner or the pilot who uploaded this photo can place its labels.' : error.message);
   return data as InvAnchor;
 }
 export async function deleteAnchor(db: SupabaseClient, id: string) {

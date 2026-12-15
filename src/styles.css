@@ -529,3 +529,4 @@ html.sun .ivpthint{color:#0b5f99}
 .plb-img .spin{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
 html.sun .plb{background:#0b1a2a}
 
+.ivprev{z-index:0;isolation:isolate}

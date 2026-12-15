@@ -73,9 +73,11 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
     for (let i = a.length - 1; i >= 0; i--) { const lim = (i === a.length - 1 ? H - pad : ys[i + 1] - gap) - th; ys[i] = Math.max(pad, Math.min(ys[i], lim)); }
     a.forEach((p, i) => {
       const marginL = ox, marginR = W - (ox + dw);
+      // only keep clear of the edge where the photo's ‹ › arrows sit (vertical middle)
+      const inn = Math.abs(ys[i] + th / 2 - H / 2) < th / 2 + 28 ? Math.max(pad, inset) : pad;
       const tx = side === 'l'
-        ? (marginL >= p.tw + 14 ? marginL - p.tw - 10 : Math.max(pad, inset))
-        : (marginR >= p.tw + 14 ? ox + dw + 10 : W - p.tw - Math.max(pad, inset));
+        ? (marginL >= p.tw + 14 ? marginL - p.tw - 10 : inn)
+        : (marginR >= p.tw + 14 ? ox + dw + 10 : W - p.tw - inn);
       placed.push({ ...p, tx, ty: ys[i], side });
     });
   };
