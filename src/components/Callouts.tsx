@@ -61,6 +61,8 @@ type Props = {
   inset?: number;
   /** most detailed tag text allowed; drops to shorter text / numbers when the labels don't fit */
   level?: CalloutLevel;
+  /** small previews: when there are more labels than this, only each unit's first tag is drawn; the other parts show as dots (tap for the full view) */
+  maxTags?: number;
   /** tells the parent which tag text was used (so it can show the numbered list) */
   onLevel?: (l: CalloutLevel) => void;
 };
@@ -71,7 +73,7 @@ const ORDER: CalloutLevel[] = ['full', 'short', 'num'];
 /** Draws callouts over the img that is its sibling inside a positioned box. Nothing is drawn on top of the parts
  *  themselves: tags sit at the left/right edges of the photo (or in the dark margins around it when there are
  *  margins), stacked so they never overlap, and only a 1–2 px line and a small dot reach the hardware. */
-export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, active, inset = 6, level = 'full', onLevel }: Props) {
+export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, active, inset = 6, level = 'full', onLevel, maxTags }: Props) {
   const ref = useRef<SVGSVGElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [nat, setNat] = useState({ w: 4, h: 3 });
@@ -102,7 +104,9 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
 
   const numbered = numberCallouts(callouts);
   const firstOf = new Set<string>(); { const seen = new Set<string>(); numbered.forEach((c) => { if (!seen.has(c.code)) { seen.add(c.code); firstOf.add(c.id); } }); }
-  const base = (W && H ? numbered : []).map((c) => {
+  const compact = maxTags != null && numbered.length > maxTags;
+  const dotsOnly = compact ? numbered.filter((c) => !firstOf.has(c.id)).map((c) => ({ id: c.id, ax: ox + c.x * dw, ay: oy + c.y * dh, kind: c.kind })) : [];
+  const base = (W && H ? (compact ? numbered.filter((c) => firstOf.has(c.id)) : numbered) : []).map((c) => {
     const cx = drag?.id === c.id ? drag.x : c.x, cy = drag?.id === c.id ? drag.y : c.y;
     return { ...c, ax: ox + cx * dw, ay: oy + cy * dh };
   }).filter((p) => p.ax >= -2 && p.ax <= W + 2 && p.ay >= -2 && p.ay <= H + 2);
@@ -162,6 +166,7 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
   return <svg ref={ref} className={'callouts lv-' + lv + (edit ? ' edit' : '') + (onPlace ? ' placing' : '')} width="100%" height="100%"
     onClick={onPlace ? (e) => { e.stopPropagation(); const n = toNorm(e); onPlace(n.x, n.y); } : undefined}
     role={onPlace ? 'button' : 'img'} aria-label={onPlace ? 'Tap the part on the photo' : 'RUS labels: ' + numbered.map(fullText).join(', ')}>
+    {dotsOnly.map((d) => <circle key={d.id} className={'co-dot co-mini k-' + (d.kind ?? 'rus_unit')} cx={d.ax} cy={d.ay} r={2.8} />)}
     {placed.map((p) => {
       const lx = p.side === 'l' ? p.tx + p.tw : p.tx, ly = p.ty + th / 2;
       const on = act.has(p.id) || drag?.id === p.id;

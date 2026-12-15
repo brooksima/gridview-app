@@ -350,7 +350,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
           {thumb || full ? <>
             {thumb && <img src={thumb} alt={photo.original_name ?? 'Inspection photo'} />}
             {full && <img key={photo.id} src={full} alt="" aria-hidden className={'hi' + (fullOk === photo.id ? ' on' : '')} onLoad={() => setFullOk(photo.id)} />}
-            {labels && callouts.length > 0 && <Callouts key={photo.id} callouts={callouts} fit="cover" size="sm" level="short" inset={n > 1 ? 52 : 8} />}
+            {labels && callouts.length > 0 && <Callouts key={photo.id} callouts={callouts} fit="cover" size="sm" level="short" maxTags={8} inset={n > 1 ? 52 : 8} />}
           </> : 'Loading photo…'}
         </div>
         {callouts.length > 0 && <LabelsToggle on={labels} set={setLabels} count={callouts.length} />}
