@@ -18,8 +18,10 @@
   "dependencies": {
     "@capacitor/android": "9.2.0",
     "@capacitor/core": "9.2.0",
+    "@capacitor/filesystem": "9.0.0",
     "@capacitor/ios": "9.2.0",
     "@capacitor/push-notifications": "9.0.2",
+    "@capacitor/share": "9.0.2",
     "@capacitor/splash-screen": "9.0.2",
     "@capacitor/status-bar": "9.0.2",
     "@supabase/supabase-js": "^2.117.3",
@@ -28,7 +30,8 @@
     "leaflet.markercluster": "^1.5.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "tus-js-client": "^4.3.1"
+    "tus-js-client": "^4.3.1",
+    "write-excel-file": "4.1.17"
   },
   "devDependencies": {
     "@capacitor/assets": "4.0.0",

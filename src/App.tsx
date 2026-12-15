@@ -9,6 +9,8 @@ import UploadView from './components/UploadView';
 import AccessRequests from './components/AccessRequests';
 import MyUploads from './components/MyUploads';
 import AccountView from './components/AccountView';
+import InventoryExport from './components/InventoryExport';
+import AiSettingsView from './components/AiSettings';
 import { startQueue } from './lib/queue';
 
 export default function App() {
@@ -103,6 +105,8 @@ function Main({ profile, companies, reloadCompanies }: { profile: Profile; compa
   const [mapKey, setMapKey] = useState(0);
   const [uploads, setUploads] = useState<string[] | null>(null);
   const [acct, setAcct] = useState(false);
+  const [invExport, setInvExport] = useState(false);
+  const [aiSet, setAiSet] = useState(false);
   useEffect(() => { if (staff) startQueue(); }, [staff]);
   const myCo = companies.find((c) => c.id === profile.company_id);
   const initials = (profile.full_name || profile.email).split(/\s+/).map((s) => s[0]).slice(0, 2).join('').toUpperCase();
@@ -131,6 +135,8 @@ function Main({ profile, companies, reloadCompanies }: { profile: Profile; compa
         {profile.role === 'owner' && <button className="mi" onClick={() => { setRequests(true); setMenu(false); }}>
           Access requests {pendingCount > 0 && <span className="cntb">{pendingCount}</span>}</button>}
  {staff && <button className="mi" onClick={() => { setUploads([]); setMenu(false); }}>{profile.role === 'owner' ? 'All uploads (bulk edit)' : 'My uploads (bulk edit)'}</button>}
+        <button className="mi" onClick={() => { setInvExport(true); setMenu(false); }}>📋 Inventory export</button>
+        {profile.role === 'owner' && <button className="mi" onClick={() => { setAiSet(true); setMenu(false); }}>🤖 AI inventory settings</button>}
         <button className="mi" onClick={() => { setAcct(true); setMenu(false); }}>⚙️ Account &amp; settings</button>
         <a className="mi" href={WEBSITE_URL} style={{ textDecoration: 'none', color: 'inherit' }}>🌐 GridView website</a>
         <button className="mi so" onClick={() => supabase.auth.signOut()}>Sign out</button>
@@ -143,6 +149,8 @@ function Main({ profile, companies, reloadCompanies }: { profile: Profile; compa
     </div>
     {uploads && <MyUploads profile={profile} companies={companies} preselect={uploads} onClose={() => setUploads(null)} onChanged={() => setMapKey((k) => k + 1)} />}
     {acct && <AccountView profile={profile} companies={companies} onClose={() => setAcct(false)} />}
+    {invExport && <InventoryExport profile={profile} companies={companies} onClose={() => setInvExport(false)} />}
+    {aiSet && <AiSettingsView companies={companies} onClose={() => setAiSet(false)} />}
     {requests && <AccessRequests companies={companies} reloadCompanies={reloadCompanies} onClose={() => setRequests(false)} />}
   </div>;
 }

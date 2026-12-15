@@ -305,3 +305,109 @@ html.sun .leaflet-control-attribution{background:rgba(255,255,255,.8)!important;
 .sunbtn+.dlogin{margin-left:0}
 .dintro .legal{margin-top:8px;font-size:13px}
 html.sun .res{color:var(--mut)}html.sun .res b{color:#7a4f00}
+
+/* ═════ System inventory (RUS units · wire type · splices) ═════ */
+.invbtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin-top:14px;min-height:64px;padding:12px 14px;border-radius:14px;background:rgba(235,181,74,.12);border:1.5px solid rgba(235,181,74,.6);text-align:left}
+.invbtn span{display:flex;flex-direction:column}.invbtn b{font-size:16px}.invbtn small{color:var(--mut);font-size:13px;margin-top:2px}
+.invbtn i{font-style:normal;font-weight:800;font-size:13.5px;color:var(--gold);white-space:nowrap}.invbtn.confirmed i{color:#5bd67c}
+.ib{position:absolute;top:-8px;left:-8px;width:16px;height:16px;border-radius:50%;font-size:11px;line-height:16px;text-align:center;font-weight:900;border:1.5px solid #fff}
+.ib.ok{background:#1f9d4c;color:#fff}.ib.sug{background:var(--gold);color:#021f33}
+.pole{position:relative}
+.splm{width:24px;height:24px;transform:rotate(45deg);background:#ff7a1a;border:2px solid #fff;border-radius:5px;color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+.splm.sug{background:#b0641f;border-style:dashed}
+.ovl.inv .mwrap,.ivpick .mwrap{padding-bottom:120px}
+.ivhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.ivhead b{font-size:19px;display:block}.ivhead small{display:block;color:var(--mut);font-size:13.5px;margin-top:3px}
+.ivst{font-size:12px;font-weight:800;padding:6px 10px;border-radius:999px;white-space:nowrap;background:rgba(142,160,196,.2);color:var(--mut)}
+.ivst.suggested{background:rgba(235,181,74,.2);color:var(--gold)}.ivst.confirmed{background:rgba(91,214,124,.2);color:#5bd67c}
+.ivstrip{margin-top:12px}.ivstrip .th.pick{outline:3px dashed var(--gold);outline-offset:-3px}
+.ivpickmsg{margin-top:8px;color:var(--gold);font-weight:700}
+.btn.p.ivai{width:100%;margin-top:14px;min-height:58px;font-size:17px}
+.ivhelp{margin-top:8px}
+.ivi{background:var(--navy2);border:1.5px solid var(--line,rgba(79,159,209,.3));border-radius:16px;padding:12px;margin-top:10px}
+.ivi.confirmed{border-color:rgba(91,214,124,.55)}.ivi.suggested{border-color:rgba(235,181,74,.55)}
+.ivh{display:flex;gap:12px;align-items:flex-start}.ivt{flex:none;width:64px;height:64px;border-radius:10px;overflow:hidden;background:#000}.ivt img{width:100%;height:100%;object-fit:cover}
+.ivm{flex:1;min-width:0}.ivm b{font-size:22px;letter-spacing:.3px;display:block}.ivm small{display:block;color:var(--mut);font-size:14px;margin-top:2px;line-height:1.35}
+.ivtags{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tg{font-style:normal;font-size:12px;font-weight:800;padding:4px 8px;border-radius:7px;background:rgba(142,160,196,.18);color:var(--txt)}
+.tg.ok{background:rgba(91,214,124,.2);color:#5bd67c}.tg.sug{background:rgba(235,181,74,.2);color:var(--gold)}
+.tg.hi{background:rgba(91,214,124,.16);color:#7fe39a}.tg.md{background:rgba(255,210,63,.16);color:#ffd23f}.tg.lo{background:rgba(255,122,26,.18);color:#ff9a50}
+.ivnote{font-style:italic}
+.ivb{display:flex;gap:8px;margin-top:12px}.ivb button{flex:1;min-height:56px;border-radius:12px;font-weight:800;font-size:16.5px;border:1.5px solid var(--line,rgba(79,159,209,.4))}
+.ivb .yes{background:#1f9d4c;color:#fff;border-color:#1f9d4c}.ivb .no{color:#ff8a8a;border-color:rgba(255,90,90,.6)}.ivb .chg{color:var(--txt)}
+.ivb.sm button{min-height:48px;font-size:14.5px;font-weight:700}
+.ivb button:disabled,.ivadd:disabled,.ivwire button:disabled{opacity:.55}
+.ivadd{width:100%;margin-top:10px;min-height:54px;border-radius:14px;border:1.5px dashed rgba(235,181,74,.7);color:var(--gold);font-weight:800;font-size:16px}
+.ivrej{margin-top:6px}
+.lbl span{text-transform:none;letter-spacing:0}
+.ivwire{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ivwire button{position:relative;min-height:74px;border-radius:14px;background:var(--navy2);border:1.5px solid var(--line,rgba(79,159,209,.4));display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 4px}
+.ivwire button b{font-size:17px}.ivwire button small{font-size:11.5px;color:var(--mut);margin-top:2px}
+.ivwire button .tg{position:absolute;top:-9px;right:-4px;font-size:10.5px;padding:2px 6px}
+.ivwire button.on{background:rgba(91,214,124,.16);border-color:#5bd67c}.ivwire button.sug{background:rgba(235,181,74,.14);border-color:var(--gold);border-style:dashed}
+.ivnotes{margin-top:14px}
+.ivfoot{position:sticky;bottom:0;padding:12px 0 calc(12px + env(safe-area-inset-bottom));background:linear-gradient(0deg,var(--navy) 75%,transparent)}
+.ivfoot .btn{width:100%;min-height:60px;font-size:17.5px}
+.ivbig{position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center}.ivbig img{max-width:100%;max-height:100%}
+.ivbig .x{position:absolute;top:calc(env(safe-area-inset-top) + 12px);right:14px;color:#fff;font-size:22px;width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,.15)}
+.ivpick{z-index:3300}
+.ivchips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ivlist{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.ivlist button{display:flex;gap:12px;align-items:center;text-align:left;min-height:58px;padding:10px 12px;border-radius:12px;background:var(--navy2);border:1.5px solid var(--line,rgba(79,159,209,.35))}
+.ivlist button b{flex:none;min-width:74px;font-size:18px;color:var(--gold)}.ivlist button span{font-size:14.5px;line-height:1.3}.ivlist button.on{border-color:#5bd67c}
+.ivsel{width:100%;margin-top:6px}
+.ivusage{display:flex;justify-content:space-between;text-align:center}.ivusage b{display:block;font-size:20px}.ivusage small{color:var(--mut);font-size:12px}
+.ivnum{display:flex;align-items:center;justify-content:space-between;gap:12px}.ivnum span{font-weight:700}.ivnum input{max-width:130px;text-align:right}
+.okc{color:#5bd67c}.warnc{color:var(--gold)}
+html.sun .ivi,html.sun .ivwire button,html.sun .ivlist button{background:#fff;border-color:#8ea3bd}
+html.sun .ivi.confirmed{border-color:#1f9d4c}html.sun .ivi.suggested{border-color:#b07a00}
+html.sun .tg{background:#e7edf5;color:#07121e}html.sun .tg.ok,html.sun .tg.hi{background:#d6f3df;color:#0d6a2f}html.sun .tg.sug,html.sun .tg.md{background:#fbedc8;color:#6b4a00}html.sun .tg.lo{background:#ffe1cc;color:#8a3300}
+html.sun .invbtn{background:#fff7e3;border-color:#b07a00}html.sun .invbtn i{color:#6b4a00}html.sun .invbtn.confirmed i{color:#0d6a2f}
+html.sun .ivadd{color:#6b4a00;border-color:#b07a00}html.sun .ivlist button b{color:#6b4a00}
+html.sun .ivst.suggested{color:#6b4a00}html.sun .ivst.confirmed{color:#0d6a2f}
+
+/* ── Inventory: responsive layouts (phone, iPad, desktop, DJI RC Plus / RC Pro landscape) ── */
+.ivprev{position:relative;display:block;width:100%;margin-top:12px;height:34vh;min-height:190px;border-radius:16px;overflow:hidden;background:#000}
+.ivprev img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.ivprev img.hi{z-index:1}
+.ivprev .ptag{position:absolute;left:10px;bottom:10px;z-index:2}.ivprev .ivzoom{position:absolute;right:10px;top:10px;z-index:2;width:44px;height:44px;border-radius:12px;background:rgba(0,0,0,.55);color:#fff;font-size:22px;display:flex;align-items:center;justify-content:center}
+.ivprev .spin{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff}
+.ivstrip .th{min-width:64px;min-height:64px}
+.ovl.inv .mwrap.ivwrap,.ivpick .mwrap{max-width:1500px}
+@media (min-width:700px) and (orientation:portrait){ /* iPad portrait */
+  .ovl.inv .mwrap.ivwrap,.ivpick .mwrap{max-width:820px}
+  .ivprev{height:40vh}.ivwire{grid-template-columns:repeat(6,1fr)}
+}
+/* side-by-side: desktop/laptop, iPad landscape, DJI RC Plus (≈960×600 CSS px) and RC Pro (≈960×540) */
+@media (min-width:880px) and (orientation:landscape),(min-width:1100px){
+  .ovl.inv{overflow:hidden;display:flex;flex-direction:column}
+  .ovl.inv .mwrap.ivwrap{flex:1;min-height:0;width:100%;padding:12px 16px 0}
+  .ivgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(360px,1fr);gap:18px;height:100%}
+  .ivleft{display:flex;flex-direction:column;min-height:0;padding-bottom:12px}
+  .ivleft .ivprev{flex:1;height:auto;min-height:0}
+  .ivright{overflow-y:auto;min-height:0;padding:0 4px 0 2px;-webkit-overflow-scrolling:touch}
+  .ivright .ivai{margin-top:0}
+  .ivright .ivfoot{position:sticky;bottom:0}
+}
+@media (min-width:1300px){ .ivgrid{grid-template-columns:minmax(0,1.4fr) minmax(420px,1fr)} .ivwire{grid-template-columns:repeat(6,1fr)} }
+/* short landscape screens (smart controllers, phones sideways): tighter chrome, keep 52px+ targets */
+@media (orientation:landscape) and (max-height:620px){
+  .ovl.inv .mbar,.ivpick .mbar{padding-top:calc(env(safe-area-inset-top) + 6px);padding-bottom:6px}
+  .ivhead{padding:8px 12px}.ivhead b{font-size:17px}.ivhead small{font-size:12.5px;margin-top:1px}
+  .ivstrip{margin-top:8px}.ivstrip .th{min-width:58px;min-height:58px}
+  .btn.p.ivai{min-height:54px}.ivhelp{margin-top:4px}
+  .ivb button{min-height:52px}.ivfoot .btn{min-height:54px}
+  .ivwire button{min-height:62px}
+}
+@media (orientation:landscape) and (max-height:620px) and (max-width:879px){ .ivprev{height:52vh} }
+/* pole sheet on short landscape screens: right-hand panel instead of a bottom sheet so the map stays visible */
+@media (orientation:landscape) and (max-height:620px){
+  .sheet{left:auto;right:0;top:0;bottom:0;width:min(440px,48vw);max-width:none;max-height:none;border-radius:18px 0 0 18px;transform:translateX(105%);padding-top:calc(env(safe-area-inset-top) + 8px)}
+  .sheet.open{transform:none}
+}
+
+.ovl.inv{position:fixed;inset:0}
+/* main header on short landscape screens (DJI controllers, phones sideways): one compact row */
+@media (orientation:landscape) and (max-height:620px){
+  .hdr{padding-top:calc(env(safe-area-inset-top) + 6px);padding-bottom:6px}
+  .hdr .hrow{flex-wrap:nowrap}.logo img{height:34px}.logo{padding:2px 6px;border-radius:9px}.hdr .tag{display:none}
+  .orgrow{margin-top:4px}.seg{margin-top:6px}.seg button{padding:6px}
+}

@@ -10,6 +10,8 @@ import { fmtTime } from '../lib/media';
 import { canEditPhoto, deletePhoto } from '../lib/tags';
 import EditPhoto from './EditPhoto';
 import { groupPoles, pickMain, isNadir, type Pole } from '../lib/poles';
+import InventoryReview from './InventoryReview';
+import { loadInventory, matchInvPole, STATUS_LABEL, type InvItem, type InvPole } from '../lib/inventory';
 
 const PAGE = 1000;
 const MAX_ROWS = 20000;
@@ -28,6 +30,10 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const mapRef = useRef<L.Map | null>(null);
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
   const fittedRef = useRef(false);
+  const spliceRef = useRef<L.LayerGroup | null>(null);
+  const [inv, setInv] = useState<{ poles: InvPole[]; items: InvItem[] }>({ poles: [], items: [] });
+  const [invOpen, setInvOpen] = useState(false);
+  useEffect(() => { loadInventory(db).then(setInv).catch(() => {}); }, [db]);
 
   // load photos (RLS scopes customers to their company)
   useEffect(() => {
@@ -68,8 +74,9 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       },
     });
     map.addLayer(cluster);
-    mapRef.current = map; clusterRef.current = cluster;
-    return () => { map.remove(); mapRef.current = null; clusterRef.current = null; };
+    const splices = L.layerGroup().addTo(map);
+    mapRef.current = map; clusterRef.current = cluster; spliceRef.current = splices;
+    return () => { map.remove(); mapRef.current = null; clusterRef.current = null; spliceRef.current = null; };
   }, []);
 
   // options for filters (respect the company filter)
@@ -99,7 +106,10 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     const ok = new Set(filtered.map((p) => p.id));
     return poles.map((pl) => ({ pole: pl, hits: pl.photos.filter((ph) => ok.has(ph.id)) })).filter((v) => v.hits.length);
   }, [poles, filtered]);
+  const invOf = useMemo(() => { const m = new Map<string, InvPole>(); if (inv.poles.length) poles.forEach((pl) => { const ip = matchInvPole(inv.poles, pl); if (ip) m.set(pl.id, ip); }); return m; }, [poles, inv.poles]);
   const selPole = selId ? poleOf.get(selId) ?? null : null;
+  const selInv = selPole ? invOf.get(selPole.id) ?? null : null;
+  const canEditInv = (pl: Pole | null) => !!pl && !demo && (profile.role === 'owner' || (profile.role === 'pilot' && (!profile.company_id || profile.company_id === pl.company_id)));
   const sel = selPole?.photos.find((p) => p.id === selId) ?? null;
 
   // draw markers (one per pole)
@@ -113,7 +123,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       const m = L.marker([pole.lat, pole.lng], {
         sev, title: `${n} photo${n === 1 ? '' : 's'}`,
         icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 30],
-          html: `<div class="pole" data-pole="${pole.id}" data-n="${n}" data-sev="${sev}"><div class="pin" style="background:${SEV_COLOR[sev]}"></div>${n > 1 ? `<span class="pc">${n}</span>` : ''}</div>` }),
+          html: `<div class="pole" data-pole="${pole.id}" data-n="${n}" data-sev="${sev}"><div class="pin" style="background:${SEV_COLOR[sev]}"></div>${n > 1 ? `<span class="pc">${n}</span>` : ''}${invBadge(invOf.get(pole.id))}</div>` }),
       } as L.MarkerOptions);
       m.on('click', () => setSelId((hits.length === pole.photos.length ? pole.main : pickMain(hits)).id));
       return m;
@@ -123,7 +133,22 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       map.fitBounds(cluster.getBounds(), { padding: [40, 40], maxZoom: 17 });
       fittedRef.current = true;
     }
-  }, [visible, q, fTerr, fCir, fCo]);
+  }, [visible, q, fTerr, fCir, fCo, invOf]);
+
+  // splice markers (from the inventory); customers only see confirmed ones
+  useEffect(() => {
+    const layer = spliceRef.current; if (!layer) return;
+    layer.clearLayers();
+    const okPole = new Set(visible.map((v) => invOf.get(v.pole.id)?.id).filter(Boolean));
+    for (const it of inv.items) {
+      if (it.kind !== 'splice' || it.status === 'rejected' || it.lat == null || it.lng == null || !okPole.has(it.pole_id)) continue;
+      if (!staff && !demo && it.status !== 'confirmed') continue;
+      const mk = L.marker([it.lat, it.lng], { title: 'Splice' + (it.status === 'confirmed' ? '' : ' (AI suggestion)'), zIndexOffset: 500,
+        icon: L.divIcon({ className: '', iconSize: [24, 24], iconAnchor: [12, 12], html: '<div class="splm' + (it.status === 'confirmed' ? '' : ' sug') + '" data-splice="' + it.id + '">S</div>' }) });
+      mk.on('click', () => { const v = visible.find((x) => invOf.get(x.pole.id)?.id === it.pole_id); if (v) setSelId((it.photo_id && v.pole.photos.some((p) => p.id === it.photo_id) ? it.photo_id : v.pole.main.id)); });
+      layer.addLayer(mk);
+    }
+  }, [inv.items, visible, invOf, staff, demo]);
 
   const coName = (id: string) => companies.find((c) => c.id === id)?.name ?? '—';
   const st = {
@@ -164,22 +189,36 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     {!loading && !err && photos.length === 0 && <div className="hint">{demo ? 'Demo data is unavailable right now — please try again shortly.' : staff ? 'No photos yet — use Upload to add some.' : 'No inspection photos yet.'}</div>}
     <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
+      inventory={selPole && (selInv || canEditInv(selPole)) ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
       onDeleted={(id) => {
         const rest = selPole?.photos.filter((x) => x.id !== id) ?? [];
         setPhotos((ps) => ps.filter((x) => x.id !== id)); setSelId(rest.length ? pickMain(rest).id : null);
       }} />
+    {invOpen && selPole && <InventoryReview db={db} profile={profile} pole={selPole} company={coName(selPole.company_id)} inv={selInv}
+      items={selInv ? inv.items.filter((i) => i.pole_id === selInv.id) : []} canEdit={canEditInv(selPole)} demo={demo} onClose={() => setInvOpen(false)}
+      onChanged={(np, ni) => setInv((cur) => {
+        if (!np) return cur;
+        const poles = cur.poles.some((p) => p.id === np.id) ? cur.poles.map((p) => (p.id === np.id ? np : p)) : [...cur.poles, np];
+        return { poles, items: [...cur.items.filter((i) => i.pole_id !== np.id), ...ni] };
+      })} />}
     {!demo && editing && <EditPhoto photo={editing} companies={companies} onClose={() => setEditing(null)}
       onSaved={(np) => { setPhotos((ps) => ps.map((x) => (x.id === np.id ? np : x))); setSelId(np.id); setEditing(null); }} />}
   </>;
+}
+
+function invBadge(ip?: InvPole) {
+  if (!ip || ip.status === 'draft') return '';
+  return ip.status === 'confirmed' ? '<span class="ib ok" title="Inventory confirmed">✓</span>' : '<span class="ib sug" title="Inventory needs review">•</span>';
 }
 
 function uniq(v: (string | null)[]) {
   return [...new Set(v.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
   onPick: (id: string) => void; onClose: () => void; company: string; pilot: string;
-  canEdit: boolean; onEdit: () => void; onDeleted: (id: string) => void }) {
+  canEdit: boolean; onEdit: () => void; onDeleted: (id: string) => void;
+  inventory: { label: string; status: string; open: () => void } | null }) {
   const [urls, setUrls] = useState<Record<string, string>>({}); // storage path -> signed URL (cached per session)
   const urlsRef = useRef(urls); urlsRef.current = urls;
   const [fullOk, setFullOk] = useState<string | null>(null);   // id whose full-res image finished loading
@@ -268,6 +307,8 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
         {photo.has_gps && <a className="btn s" style={{ textDecoration: 'none', color: 'inherit' }} target="_blank" rel="noreferrer"
           href={`https://www.google.com/maps/search/?api=1&query=${pole && isNadir(pole.main) ? `${pole.lat},${pole.lng}` : `${photo.lat},${photo.lng}`}`}>Directions</a>}
       </div>
+      {inventory && <button className={'invbtn ' + inventory.status} onClick={inventory.open}>
+        <span>📋 <b>Pole inventory</b><small>RUS units · wire type · splices</small></span><i>{inventory.label} ›</i></button>}
       {canEdit && !confirmDel && <div className="btns">
         <button className="btn s" onClick={onEdit}>✏️ Edit</button>
         <button className="btn s" style={{ color: '#ff8a8a', borderColor: 'rgba(255,90,90,.5)' }} onClick={() => setConfirmDel(true)}>🗑 Delete photo</button>
