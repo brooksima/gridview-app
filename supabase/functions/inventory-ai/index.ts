@@ -1,5 +1,5 @@
 // Supabase Edge Function: inventory-ai
-// AI-assisted system inventory for one pole: suggests RUS assembly units (Bulletin 1728F-804), conductor type by
+// AI-assisted system inventory for one pole: suggests RUS assembly units (the utility's RUS standard, see catalog.ts), conductor type by
 // color, and splice locations from the pole's drone photos. A person confirms or fixes every suggestion in the app.
 //
 // Providers (pluggable): "mock" (free, deterministic demo suggestions) and "gemini" (Google Gemini API).
@@ -11,6 +11,7 @@
 import postgres from 'npm:postgres@3.4.5';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { encodeBase64 } from 'jsr:@std/encoding@1.0.10/base64';
+import { catalogFor, normalizeCode } from './catalog.ts';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2 });
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
@@ -130,27 +131,13 @@ function gemini(model: string): Provider {
 }
 const PROVIDERS: Record<string, (model: string) => Provider> = { mock: () => mock, gemini };
 
-async function catalogText() {
-  const rows = await sql<{ code: string; description: string; section_title: string }[]>`
-    select code, description, section_title from public.rus_units
-    where not is_guide and section in ('A','B','C','D','E','F','G','H','J','K','N','P','R','S','Y') order by section, code`;
-  const bySec = new Map<string, Map<string, string[]>>();
-  for (const r of rows) {
-    const s = bySec.get(r.section_title) ?? bySec.set(r.section_title, new Map()).get(r.section_title)!;
-    (s.get(r.description) ?? s.set(r.description, []).get(r.description)!).push(r.code);
-  }
-  const out: string[] = [];
-  for (const [t, m] of bySec) { out.push('## ' + t); for (const [d, codes] of m) out.push('- ' + d + ': ' + codes.join(', ')); }
-  return { text: out.join('\n'), codes: new Set(rows.map((r) => r.code)) };
-}
-
-function buildPrompt(catalog: string, photos: Photo[], hints: string[]) {
+function buildPrompt(catalog: string, catLabel: string, photos: Photo[], hints: string[]) {
   const list = photos.map((p, i) => 'Photo ' + (i + 1) + ': ' + (p.is_thermal ? 'THERMAL (infrared)' : 'visual') + ', side view from the pole\'s ' + p.angle_slot + '° side' +
     (p.angle_slot === '180' ? ' (the opposite side from the 0° view)' : '') + (p.gimbal_pitch != null ? ' (camera pitch ' + Math.round(p.gimbal_pitch) + '°)' : '')).join('\n');
   return [
     'You are helping a utility build a system inventory of one wood distribution pole from drone inspection photos.',
     'All photos below show the SAME pole, from two opposite sides (0° and 180°). Identify:',
-    '1) The RUS construction assembly units on the pole, using ONLY codes from the catalog below (USDA RUS Bulletin 1728F-804, 12.47/7.2 kV). Include pole-top primary framing (single/double support, deadends, crossarm vs. narrow profile, pin vs. post insulators), neutral, guys, anchors (only if the anchor area is visible), transformers, arresters, cutouts, secondary/service, grounding (only if visible). Do not invent codes. Prefer the base code when a variant cannot be told apart.',
+    '1) The RUS construction assembly units on the pole, using ONLY codes from the catalog below (' + catLabel + '). Each catalog line is "codes: description"; pick the single code that matches, exactly as written. Include pole-top primary framing (single/double support, deadends, crossarm vs. narrow profile, pin vs. post insulators), neutral, guys, anchors (only if the anchor area is visible), transformers, arresters, cutouts, secondary/service, grounding (only if visible). Do not invent codes. Prefer the base code when a variant cannot be told apart.',
     '2) The primary conductor type judged by color/appearance: ACSR (aluminum strands, often darker/duller with a steel core look), AAC or AAAC (bright, uniform aluminum), Copper (brown/green patina), Covered (tree wire with a black/gray jacket), or Unknown. Do NOT estimate wire size or diameter.',
     '3) Splices on the conductors near this pole (compression or automatic splice sleeves on the span). If a photo is thermal, a splice that is warmer than the conductor next to it is notable; say so in the note.',
     'Give each item a confidence from 0 to 1 and the photo number that shows it best. Be conservative: if unsure, give low confidence rather than guessing high. If nothing is visible for a category, return an empty list.',
@@ -260,21 +247,21 @@ Deno.serve(async (req) => {
       }
       if (!images.length) throw new Error('Could not open this pole\'s photos.');
     }
-    const cat = await catalogText();
+    const cat = await catalogFor(sql, (cfg.company_voltage ?? {})[pole.company_id]);
     const hintRows = await sql`select kind, action, ai_value, human_value from public.inventory_corrections
       where company_id = ${pole.company_id} and action in ('fix', 'reject', 'add') order by created_at desc limit 20`;
     const hints = hintRows.map((h) => h.action === 'fix' ? '- ' + h.kind + ': AI said ' + (h.ai_value ?? '?') + ', crew corrected to ' + h.human_value
       : h.action === 'reject' ? '- ' + h.kind + ': AI suggested ' + (h.ai_value ?? '?') + ' but it was wrong (rejected)'
       : '- ' + h.kind + ': crew added ' + h.human_value + ' that the AI missed');
-    const { s, usage } = await provider.run({ pole, photos, images, prompt: buildPrompt(cat.text, photos, hints) });
+    const { s, usage } = await provider.run({ pole, photos, images, prompt: buildPrompt(cat.text, cat.label, photos, hints) });
 
     const clamp = (x: unknown) => Math.max(0, Math.min(1, Number(x) || 0));
     const photoAt = (i?: number) => (i && i >= 1 && i <= photos.length ? photos[i - 1] : null);
     const dropped: string[] = [];
     const units = new Map<string, { code: string; confidence: number; photo?: number; reason?: string }>();
     for (const x of s.units ?? []) {
-      const code = String(x.code ?? '').trim().toUpperCase().replace(/^V(?=[A-D]\d)/, ''); // 24.9 kV (1728F-803) "V" prefix → base code
-      if (!cat.codes.has(code)) { dropped.push(String(x.code)); continue; }
+      const code = normalizeCode(x.code, cat); // only codes from this utility's RUS list (V/Z prefix fixed up)
+      if (!code) { dropped.push(String(x.code)); continue; }
       const prev = units.get(code); if (!prev || prev.confidence < clamp(x.confidence)) units.set(code, { ...x, code, confidence: clamp(x.confidence) });
     }
     const wire = s.wire && WIRE_TYPES.includes(s.wire.type) ? s.wire : null;

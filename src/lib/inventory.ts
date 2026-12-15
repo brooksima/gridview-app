@@ -108,6 +108,8 @@ export interface AiStatus {
 export interface AiSettings {
   id: number; enabled: boolean; provider: 'mock' | 'gemini'; model: string; monthly_photo_cap: number; monthly_budget_usd: number | string;
   max_photos_per_pole: number; enabled_company_ids: string[]; updated_at: string;
+  /** company id -> '12.47/7.2 kV' | '24.9/14.4 kV' | '34.5/19.9 kV' (which RUS code list the AI uses); default 12.47/7.2 kV */
+  company_voltage?: Record<string, string>;
 }
 
 async function callFn<T>(body: Record<string, unknown>): Promise<T> {

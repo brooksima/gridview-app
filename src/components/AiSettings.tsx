@@ -9,6 +9,11 @@ const MODELS = [
   { v: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (cheapest)' },
   { v: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (smarter, ~3× cost)' },
 ];
+const VOLTAGES = [
+  { v: '12.47/7.2 kV', label: '12.47/7.2 kV (RUS 1728F-804 codes)' },
+  { v: '24.9/14.4 kV', label: '24.9/14.4 kV (RUS 1728F-803 "V" codes)' },
+  { v: '34.5/19.9 kV', label: '34.5/19.9 kV (REA 50-4 "Z" codes)' },
+];
 const usd = (n: number, d = 2) => '$' + n.toFixed(d);
 
 export default function AiSettingsView({ companies, onClose }: { companies: Company[]; onClose: () => void }) {
@@ -23,7 +28,7 @@ export default function AiSettingsView({ companies, onClose }: { companies: Comp
     const next = { ...s, ...patch }; setS(next); setBusy(true); setErr(''); setMsg('');
     const { error } = await supabase.from('ai_settings').update({
       enabled: next.enabled, provider: next.provider, model: next.model, monthly_photo_cap: next.monthly_photo_cap,
-      monthly_budget_usd: next.monthly_budget_usd, max_photos_per_pole: next.max_photos_per_pole, enabled_company_ids: next.enabled_company_ids,
+      monthly_budget_usd: next.monthly_budget_usd, max_photos_per_pole: next.max_photos_per_pole, enabled_company_ids: next.enabled_company_ids, company_voltage: next.company_voltage ?? {},
     }).eq('id', 1);
     setBusy(false);
     if (error) setErr(error.message); else { setMsg('Saved.'); load(); }
@@ -69,6 +74,12 @@ export default function AiSettingsView({ companies, onClose }: { companies: Comp
         <div className="lbl">Turned on for</div>
         {companies.filter((c) => c.id !== DEMO_COMPANY_ID).map((c) => <button key={c.id} className="setrow" role="switch" aria-checked={s.enabled_company_ids.includes(c.id)} disabled={busy} onClick={() => toggleCo(c.id)}>
           <span><b>{c.name}</b></span><i className={'sw' + (s.enabled_company_ids.includes(c.id) ? ' on' : '')} /></button>)}
+        <div className="lbl">Line voltage by utility</div>
+        {companies.filter((c) => c.id !== DEMO_COMPANY_ID).map((c) => <label key={c.id} className="fld ivnum"><span>{c.name}</span>
+          <select className="fsel ivsel" value={s.company_voltage?.[c.id] ?? '12.47/7.2 kV'} disabled={busy} aria-label={'Line voltage for ' + c.name}
+            onChange={(e) => save({ company_voltage: { ...(s.company_voltage ?? {}), [c.id]: e.target.value } })}>
+            {VOLTAGES.map((v) => <option key={v.v} value={v.v}>{v.label}</option>)}</select></label>)}
+        <p className="sub">Picks which RUS code list the AI chooses from for that utility's poles (underground riser and padmount units are always included).</p>
         <p className="sub">Demo poles always use free sample suggestions, so the App Store reviewer and demo users never cost anything.</p>
         {err && <div className="aerr" role="alert">{err}</div>}
         {msg && <div className="okmsg" role="status">{msg}</div>}

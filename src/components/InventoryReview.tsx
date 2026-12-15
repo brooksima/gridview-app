@@ -7,9 +7,11 @@ import type { Pole } from '../lib/poles';
 import { isNadir } from '../lib/poles';
 import { slotOf, INVENTORY_SLOTS, SLOT_LABEL } from '../lib/angles';
 import {
-  type InvItem, type InvPole, type RusUnit, WIRE_TYPES, UNIT_GROUPS, STATUS_LABEL,
-  loadRusUnits, ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, unitDesc, wireLabel,
+  type InvItem, type InvPole, WIRE_TYPES, STATUS_LABEL,
+  ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, wireLabel,
 } from '../lib/inventory';
+import { loadCatalog, unitLookup, guessBulletin, descOf, type CatUnit } from '../lib/rusCatalog';
+import UnitPicker from './UnitPicker';
 
 type Props = {
   db: SupabaseClient; profile: Profile; pole: Pole; company: string; inv: InvPole | null; items: InvItem[];
@@ -19,7 +21,7 @@ type Props = {
 export default function InventoryReview({ db, pole, company, inv: inv0, items: items0, canEdit, demo = false, onClose, onChanged }: Props) {
   const [inv, setInv] = useState<InvPole | null>(inv0);
   const [items, setItems] = useState<InvItem[]>(items0);
-  const [units, setUnits] = useState<RusUnit[]>([]);
+  const [units, setUnits] = useState<CatUnit[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
   const [picker, setPicker] = useState<{ itemId?: string } | null>(null);
@@ -30,8 +32,9 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
     .sort((a, b) => (slotOf(a) === '0' ? 0 : 1) - (slotOf(b) === '0' ? 0 : 1)), [pole]);
   const [cur, setCur] = useState<Photo>(invPhotos[0] ?? pole.main);
 
-  useEffect(() => { loadRusUnits(db).then(setUnits).catch(() => {}); }, [db]);
-  const unitBy = useMemo(() => new Map(units.map((u) => [u.code, u])), [units]);
+  useEffect(() => { loadCatalog(db).then(setUnits).catch(() => {}); }, [db]);
+  const poleBulletin = useMemo(() => guessBulletin(items.filter((i) => i.kind === 'rus_unit').map((i) => i.value)), [items]);
+  const unitBy = useMemo(() => unitLookup(units, poleBulletin), [units, poleBulletin]);
   useEffect(() => {
     const paths = pole.photos.map((p) => p.thumb_path ?? p.storage_path);
     db.storage.from(BUCKET).createSignedUrls(paths, 3600).then(({ data }) => {
@@ -180,7 +183,7 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
 
       <div className="lbl">RUS units</div>
       {unitItems.length === 0 && <p className="sub">{canEdit ? 'No units yet. Get AI suggestions or add one.' : 'No units recorded yet.'}</p>}
-      {unitItems.map((it) => <ItemCard key={it.id} it={it} title={it.value} desc={unitDesc(unitBy.get(it.value))} />)}
+      {unitItems.map((it) => <ItemCard key={it.id} it={it} title={it.value} desc={descOf(unitBy.get(it.value))} />)}
       {canEdit && <button className="ivadd" disabled={!!busy} onClick={() => setPicker({})}>＋ Add a unit</button>}
       {canEdit && rejectedUnits.length > 0 && <p className="sub ivrej">Removed: {rejectedUnits.map((r) => r.ai_value ?? r.value).join(', ')}</p>}
 
@@ -213,7 +216,7 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
       </div>}
     </div></div></div>
 
-    {picker && <UnitPicker units={units} busy={busy === 'pick'} onPick={pickUnit} onClose={() => setPicker(null)}
+    {picker && <UnitPicker units={units} defaultBulletin={poleBulletin} busy={busy === 'pick'} onPick={pickUnit} onClose={() => setPicker(null)}
       current={picker.itemId ? items.find((i) => i.id === picker.itemId)?.value : undefined} />}
     {big && <div className="ivbig" role="dialog" aria-label="Photo" onClick={() => setBig(null)}>
       <BigPhoto db={db} p={big} /><button className="x" aria-label="Close">✕</button></div>}
@@ -231,30 +234,6 @@ function BigPhoto({ db, p }: { db: SupabaseClient; p: Photo }) {
   const [u, setU] = useState('');
   useEffect(() => { db.storage.from(BUCKET).createSignedUrl(p.storage_path, 3600).then(({ data }) => setU(data?.signedUrl ?? '')); }, [db, p]);
   return u ? <img src={u} alt="Inspection photo" /> : <div className="spin">Loading photo…</div>;
-}
-
-function UnitPicker({ units, current, busy, onPick, onClose }: { units: RusUnit[]; current?: string; busy: boolean; onPick: (c: string) => void; onClose: () => void }) {
-  const [q, setQ] = useState(''); const [g, setG] = useState('common');
-  const list = useMemo(() => {
-    const n = q.trim().toLowerCase();
-    const base = units.filter((u) => !u.is_guide);
-    if (n) return base.filter((u) => u.code.toLowerCase().includes(n) || u.description.toLowerCase().includes(n)).slice(0, 80);
-    const grp = UNIT_GROUPS.find((x) => x.k === g)!;
-    return base.filter(grp.match);
-  }, [units, q, g]);
-  return <div className="ovl ivpick" role="dialog" aria-label="Pick a RUS unit">
-    <div className="mbar"><button className="back" onClick={onClose}>‹ Back</button><b className="mtitle">{current ? 'Change ' + current : 'Add a RUS unit'}</b></div>
-    <div className="mwrap">
-      <div className="fld"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search code or words, e.g. C1.11 or guy" aria-label="Search units" /></div>
-      {!q && <div className="chips ivchips">{UNIT_GROUPS.map((x) => <button key={x.k} className={'fsel' + (g === x.k ? ' act' : '')} onClick={() => setG(x.k)}>{x.label}</button>)}</div>}
-      <div className="ivlist">
-        {list.map((u) => <button key={u.code} disabled={busy} className={u.code === current ? 'on' : ''} onClick={() => onPick(u.code)}>
-          <b>{u.code}</b><span>{unitDesc(u)}</span></button>)}
-        {list.length === 0 && <p className="sub">No match. Try another word.</p>}
-      </div>
-      <p className="sub">Codes from USDA RUS Bulletin 1728F-804 (12.47/7.2 kV). For 24.9 kV lines (1728F-803) the same units carry a "V" in front, e.g. VC1.11.</p>
-    </div>
-  </div>;
 }
 
 function viewLabel(p: Photo) {
