@@ -174,3 +174,11 @@ h3{font-size:18px;margin:12px 0 2px}.sub{color:var(--mut);font-size:12.5px}
 .th .sv{position:absolute;top:4px;left:4px;width:10px;height:10px;border-radius:50%;border:1.5px solid #fff}
 .th em{position:absolute;right:3px;bottom:3px;font-style:normal;font-size:9.5px;font-weight:800;padding:1px 4px;border-radius:4px;background:rgba(6,16,34,.8);color:#fff}
 @media (min-width:700px){.photo.main{height:300px}.th{width:80px;height:60px}}
+
+/* Install prompt + offline banner */
+.ipb{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:5000;display:flex;align-items:center;gap:10px;background:var(--navy2);border:1px solid rgba(79,159,209,.4);border-radius:16px;padding:10px 12px;box-shadow:0 8px 28px rgba(0,0,0,.55);max-width:520px;margin:0 auto}
+.ipb-logo{height:40px;width:auto;background:#fff;border-radius:8px;padding:3px 5px}
+.ipb-txt{display:flex;flex-direction:column;flex:1;min-width:0;font-size:12.5px;color:var(--mut);line-height:1.3}.ipb-txt b{color:var(--txt);font-size:14px}
+.ipb-go{background:var(--gold);color:#241800;font-weight:700;border-radius:10px;padding:9px 14px;font-size:13.5px}
+.ipb-x{color:var(--mut);font-size:12.5px;padding:8px 6px}
+.ofb{position:fixed;top:0;left:0;right:0;z-index:6000;background:var(--orange);color:#1b0c00;font-weight:600;font-size:12.5px;text-align:center;padding:calc(env(safe-area-inset-top) + 6px) 12px 6px}

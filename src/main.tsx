@@ -4,6 +4,8 @@ import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import App from './App';
 import DemoView from './components/DemoView';
+import InstallPrompt from './components/InstallPrompt';
+import OfflineBanner from './components/OfflineBanner';
 import { isDemoRoute } from './lib/supabase';
 
 function Root() {
@@ -13,7 +15,7 @@ function Root() {
     window.addEventListener('hashchange', on); window.addEventListener('popstate', on);
     return () => { window.removeEventListener('hashchange', on); window.removeEventListener('popstate', on); };
   }, []);
-  return demo ? <DemoView /> : <App />;
+  return <>{demo ? <DemoView /> : <App />}<OfflineBanner /><InstallPrompt /></>;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);
