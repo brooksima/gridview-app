@@ -152,3 +152,14 @@ insert/update/delete policies. Check with `tests/demo-anon.sh` (logged out) and 
 - Tapping a pole opens a panel with a main photo and a thumbnail strip. Tap a thumbnail, swipe, or use the ‹ › arrows or arrow keys to switch photos; the finding, severity and details follow the selected photo.
 - The main photo is the **nadir** shot (`photos.gimbal_pitch` ≤ -75°, i.e. DJI XMP `GimbalPitchDegree` near -90; visual is preferred over thermal). If there's no nadir, it's the worst-severity finding, else the first visual photo.
 - `gimbal_pitch` / `is_thermal` (migration `20261027230000_photo_gimbal.sql`) are read from DJI XMP at upload time. Demo rows were backfilled from the photos' own XMP or a simultaneous wide/zoom/thermal frame of the same capture. No RLS changes were needed.
+
+## System inventory (RUS units, wire, splices)
+
+- Crew opens a pole on the map, then taps **📋 Pole inventory**. AI suggestions come up and the crew confirms or fixes each one. Confirmed poles get a green ✓ on the map, and splices show as orange "S" markers.
+- **Inventory export** (menu) writes Excel or CSV per utility, with signed photo links that last 7 days.
+- **AI inventory settings** (owner only) holds the on/off switch, the provider (Demo mode or Google Gemini), the model, the monthly photo and dollar caps, and per-utility enable.
+- Edge Function `inventory-ai` reads the Edge Function secret **GEMINI_API_KEY** (a Google AI Studio key). With no key it uses the free mock provider.
+- The RUS unit reference (`rus_units`) comes from RUS Bulletin 1728F-804 (Oct 2005). 1728F-803 (24.9 kV) uses the same codes with a "V" prefix.
+- Migration: `supabase/migrations/20261215200000_system_inventory.sql`.
+- Tests: `node tests/inventory-rls.test.mjs` (anon and the reviewer account over HTTP), plus `tests/inventory-rls-sim.sql` (a role simulation that rolls back).
+- Native: uses the @capacitor/filesystem and @capacitor/share plugins to share exports. Run `npx cap sync android` after installing them.

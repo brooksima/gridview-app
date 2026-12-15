@@ -83,3 +83,6 @@ The web app's own web push keeps working in browsers/installed PWA, but **not** 
 - **Apple review**: the app must work for reviewers — use the App Review demo account (see the store-listing notes) and keep in-app account deletion and the privacy/terms/support links (already in the app).
 - Icons: iOS uses a 1024×1024 opaque icon (no transparency); Android uses an adaptive icon (white background + logo mark). The splash is the full logo on a white card over brand navy (#021f33). Replace files in `resources/` and run `npm run assets` to change them.
 - Don't commit keystores, `.p8` files, `google-services.json` secrets you consider private, or `local.properties` (the last is already ignored).
+
+## Inventory export on Android
+Exports are saved to the app cache and opened with the system share sheet (@capacitor/filesystem + @capacitor/share). Layout was checked at DJI RC Plus (1920x1200) and RC Pro Enterprise (1920x1080) landscape sizes.
