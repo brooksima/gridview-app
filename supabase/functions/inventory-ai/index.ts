@@ -42,13 +42,13 @@ function prices(model: string, at = new Date()): [number, number] {
   return t[model] ?? [1.50, 7.50]; // unknown model: assume a pricier tier so the budget errs safe
 }
 // Rough pre-call estimate per photo: ~1,300 image tokens + share of the prompt/catalog + output.
-const estPerPhoto = (model: string) => { const [i, o] = prices(model); return (1300 + 1200) * i / 1e6 + 250 * o / 1e6; };
+const estPerPhoto = (model: string) => { const [i, o] = prices(model); return (1300 + 1200) * i / 1e6 + 350 * o / 1e6; }; // output incl. label points
 
 type Photo = { id: string; storage_path: string; thumb_path: string | null; is_thermal: boolean; gimbal_pitch: number | null; lat: number | null; lng: number | null; original_name: string | null; angle_slot: string | null };
 /** The only photo angles the inventory uses (keep in sync with INVENTORY_SLOTS in src/lib/angles.ts). */
 const INVENTORY_SLOTS = ['0', '180'];
 type Suggestion = {
-  units: { code: string; confidence: number; photo?: number; reason?: string }[];
+  units: { code: string; confidence: number; photo?: number; reason?: string; points?: { photo?: number; x?: number; y?: number }[] }[];
   wire: { type: string; confidence: number; reason?: string } | null;
   splices: { photo?: number; confidence: number; note?: string }[];
   notes?: string;
@@ -91,7 +91,9 @@ const SCHEMA = {
   type: 'OBJECT',
   properties: {
     units: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-      code: { type: 'STRING' }, confidence: { type: 'NUMBER' }, photo: { type: 'INTEGER' }, reason: { type: 'STRING' } }, required: ['code', 'confidence'] } },
+      code: { type: 'STRING' }, confidence: { type: 'NUMBER' }, photo: { type: 'INTEGER' }, reason: { type: 'STRING' },
+      points: { type: 'ARRAY', items: { type: 'OBJECT', properties: { photo: { type: 'INTEGER' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' } }, required: ['photo', 'x', 'y'] } },
+    }, required: ['code', 'confidence'] } },
     wire: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: WIRE_TYPES }, confidence: { type: 'NUMBER' }, reason: { type: 'STRING' } }, required: ['type', 'confidence'] },
     splices: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
       photo: { type: 'INTEGER' }, confidence: { type: 'NUMBER' }, note: { type: 'STRING' } }, required: ['confidence'] } },
@@ -108,7 +110,7 @@ function gemini(model: string): Provider {
       const parts: unknown[] = [{ text: prompt }, ...images.map((im) => ({ inlineData: { mimeType: im.mime, data: im.b64 } }))];
       const thinking = model.startsWith('gemini-2.5') ? { thinkingBudget: 0 } : { thinkingLevel: 'low' };
       const call = async (full: boolean) => {
-        const generationConfig: Record<string, unknown> = { temperature: 0.2, maxOutputTokens: 2048, responseMimeType: 'application/json' };
+        const generationConfig: Record<string, unknown> = { temperature: 0.2, maxOutputTokens: 3072, responseMimeType: 'application/json' };
         if (full) { generationConfig.responseSchema = SCHEMA; generationConfig.thinkingConfig = thinking; }
         return await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -140,11 +142,12 @@ function buildPrompt(catalog: string, catLabel: string, photos: Photo[], hints: 
     '1) The RUS construction assembly units on the pole, using ONLY codes from the catalog below (' + catLabel + '). Each catalog line is "codes: description"; pick the single code that matches, exactly as written. Include pole-top primary framing (single/double support, deadends, crossarm vs. narrow profile, pin vs. post insulators), neutral, guys, anchors (only if the anchor area is visible), transformers, arresters, cutouts, secondary/service, grounding (only if visible). Do not invent codes. Prefer the base code when a variant cannot be told apart.',
     '2) The primary conductor type judged by color/appearance: ACSR (aluminum strands, often darker/duller with a steel core look), AAC or AAAC (bright, uniform aluminum), Copper (brown/green patina), Covered (tree wire with a black/gray jacket), or Unknown. Do NOT estimate wire size or diameter.',
     '3) Splices on the conductors near this pole (compression or automatic splice sleeves on the span). If a photo is thermal, a splice that is warmer than the conductor next to it is notable; say so in the note.',
+    'For each unit also give "points": where that unit\'s hardware is in each photo it is visible in, as {"photo": n, "x": 0..1, "y": 0..1} (x = fraction of the image width from the left edge, y = fraction of the height from the top). Put the point ON the hardware itself (e.g. the crossarm-to-pole bolt or middle insulator of a crossarm assembly, the center of a transformer tank, the body of a cutout, where a guy wire attaches to the pole). At most one point per unit per photo; leave a photo out if the unit is not visible in it. These are drawn as labels with a thin line, so be precise.',
     'Give each item a confidence from 0 to 1 and the photo number that shows it best. Be conservative: if unsure, give low confidence rather than guessing high. If nothing is visible for a category, return an empty list.',
     '', 'Photos:', list,
     hints.length ? '\nPast corrections by this utility\'s crew (learn from these):\n' + hints.join('\n') : '',
     '', 'RUS unit catalog:', catalog,
-    '', 'Answer with JSON only: {"units":[{"code","confidence","photo","reason"}],"wire":{"type","confidence","reason"},"splices":[{"photo","confidence","note"}],"notes"}',
+    '', 'Answer with JSON only: {"units":[{"code","confidence","photo","reason","points":[{"photo","x","y"}]}],"wire":{"type","confidence","reason"},"splices":[{"photo","confidence","note"}],"notes"}',
   ].join('\n');
 }
 
@@ -199,6 +202,11 @@ Deno.serve(async (req) => {
   else if (!cfg.enabled) return fail('AI suggestions are switched off. The owner can turn them on in AI inventory settings.', 403);
   else if (!companyOn) return fail('AI suggestions are not turned on for this utility yet.', 403);
   else provider = (PROVIDERS[cfg.provider] ?? PROVIDERS.mock)(cfg.model);
+
+  // Hand-made sample labels on public demo poles stay put: the free demo mode must not replace them with mock examples.
+  if (provider.name === 'mock' && pole.ai_provider === 'sample') {
+    return json({ ok: true, provider: 'mock', model: mock.model, photos: 0, cost_usd: 0, added: 0, points: 0, dropped: [], kept_sample: true });
+  }
 
   // Only the pole's 0° and 180° photos: those are the two views the inventory is built from.
   const photosAll = await sql<Photo[]>`select id, storage_path, thumb_path, is_thermal, gimbal_pitch, lat, lng, original_name, angle_slot
@@ -258,15 +266,18 @@ Deno.serve(async (req) => {
     const clamp = (x: unknown) => Math.max(0, Math.min(1, Number(x) || 0));
     const photoAt = (i?: number) => (i && i >= 1 && i <= photos.length ? photos[i - 1] : null);
     const dropped: string[] = [];
-    const units = new Map<string, { code: string; confidence: number; photo?: number; reason?: string }>();
+    const units = new Map<string, Suggestion['units'][number]>();
     for (const x of s.units ?? []) {
       const code = normalizeCode(x.code, cat); // only codes from this utility's RUS list (V/Z prefix fixed up)
       if (!code) { dropped.push(String(x.code)); continue; }
-      const prev = units.get(code); if (!prev || prev.confidence < clamp(x.confidence)) units.set(code, { ...x, code, confidence: clamp(x.confidence) });
+      const prev = units.get(code);
+      const pts = [...(prev?.points ?? []), ...(Array.isArray(x.points) ? x.points : [])];
+      if (!prev || prev.confidence < clamp(x.confidence)) units.set(code, { ...x, code, confidence: clamp(x.confidence), points: pts });
+      else prev.points = pts;
     }
     const wire = s.wire && WIRE_TYPES.includes(s.wire.type) ? s.wire : null;
 
-    let added = 0;
+    let added = 0, pointsAdded = 0;
     await sql.begin(async (tx) => {
       await tx`delete from public.inventory_items where pole_id = ${pole.id} and source = 'ai' and status = 'suggested'`;
       const kept = await tx`select kind, value from public.inventory_items where pole_id = ${pole.id} and status <> 'rejected'`;
@@ -279,9 +290,22 @@ Deno.serve(async (req) => {
         rows.push({ kind: 'splice', value: 'Splice', conf: clamp(x.confidence), photo: ph?.id ?? null, note: x.note ?? null, lat: ph?.lat ?? pole.lat, lng: ph?.lng ?? pole.lng });
       }
       for (const r of rows) {
-        await tx`insert into public.inventory_items (pole_id, company_id, kind, value, ai_value, ai_confidence, source, status, photo_id, lat, lng, note)
+        const [ins] = await tx`insert into public.inventory_items (pole_id, company_id, kind, value, ai_value, ai_confidence, source, status, photo_id, lat, lng, note)
           values (${pole.id}, ${pole.company_id}, ${r.kind}::public.inventory_kind, ${r.value}, ${r.value}, ${r.conf}, 'ai', 'suggested',
-                  ${r.photo}, ${r.lat}, ${r.lng}, ${r.note})`;
+                  ${r.photo}, ${r.lat}, ${r.lng}, ${r.note}) returning id`;
+        // Label points (AI suggestions until a person confirms or moves them): only the 0°/180° photos sent to the model, one per photo.
+        if (r.kind !== 'rus_unit') continue;
+        const seen = new Set<string>();
+        for (const pt of units.get(r.value)?.points ?? []) {
+          const ph = photoAt(Number(pt?.photo));
+          const px = Number(pt?.x), py = Number(pt?.y);
+          if (!ph || seen.has(ph.id) || !INVENTORY_SLOTS.includes(String(ph.angle_slot)) || !Number.isFinite(px) || !Number.isFinite(py)) continue;
+          if (px < 0 || px > 1 || py < 0 || py > 1) continue;
+          seen.add(ph.id);
+          await tx`insert into public.inventory_anchors (item_id, photo_id, company_id, x, y, source, status)
+            values (${ins.id}, ${ph.id}, ${pole.company_id}, ${px}, ${py}, 'ai', 'suggested') on conflict (item_id, photo_id) do nothing`;
+          pointsAdded++;
+        }
       }
       added = rows.length;
       const notes = [s.notes, dropped.length ? 'Ignored codes not in the RUS list: ' + dropped.join(', ') : ''].filter(Boolean).join(' ').slice(0, 1000) || null;
@@ -291,7 +315,7 @@ Deno.serve(async (req) => {
     const [pi, po] = prices(provider.model);
     const cost = provider.name === 'mock' ? 0 : (usage.input * pi + usage.output * po) / 1e6;
     await sql`update public.ai_usage set status = 'ok', input_tokens = ${usage.input}, output_tokens = ${usage.output}, cost_usd = ${cost} where id = ${usageId}`;
-    return json({ ok: true, provider: provider.name, model: provider.model, photos: photos.length, cost_usd: cost, added, dropped });
+    return json({ ok: true, provider: provider.name, model: provider.model, photos: photos.length, cost_usd: cost, added, points: pointsAdded, dropped });
   } catch (e) {
     const usage = (e as { usage?: Usage }).usage;
     const [pi, po] = prices(provider.model);

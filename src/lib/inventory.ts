@@ -19,6 +19,11 @@ export interface InvItem {
   source: 'ai' | 'human'; status: ItemStatus; photo_id: string | null; lat: number | null; lng: number | null; note: string | null;
   reviewed_by: string | null; reviewed_at: string | null; created_at: string;
 }
+/** Where an inventory item (RUS unit) sits on one 0°/180° photo: x,y are 0..1 of the image width/height from the top-left. */
+export interface InvAnchor {
+  id: string; item_id: string; photo_id: string; company_id: string; x: number; y: number;
+  source: 'ai' | 'human'; status: ItemStatus; created_by: string | null; created_at: string; updated_at: string;
+}
 export interface RusUnit { code: string; section: string; category: string; section_title: string; description: string; is_guide: boolean }
 
 /** Conductor types judged by color. No wire size: photos can't measure diameter reliably. */
@@ -73,7 +78,25 @@ export async function loadInventory(db: SupabaseClient) {
     const { data, error } = await db.from('inventory_items').select('*').order('created_at').range(off, off + 999);
     if (error) throw error; items.push(...(data as InvItem[])); if (!data || data.length < 1000) break;
   }
-  return { poles, items };
+  const anchors: InvAnchor[] = [];
+  for (let off = 0; off < 200000; off += 1000) {
+    const { data, error } = await db.from('inventory_anchors').select('*').order('created_at').range(off, off + 999);
+    if (error) break; // older backend without labels: just show none
+    anchors.push(...(data as InvAnchor[])); if (!data || data.length < 1000) break;
+  }
+  return { poles, items, anchors };
+}
+
+/** Place or move a label point (one per item per photo). */
+export async function saveAnchor(db: SupabaseClient, itemId: string, photoId: string, x: number, y: number) {
+  const c = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
+  const { data, error } = await db.from('inventory_anchors').upsert({ item_id: itemId, photo_id: photoId, x: c(x), y: c(y) }, { onConflict: 'item_id,photo_id' }).select().single();
+  if (error) throw new Error(error.message);
+  return data as InvAnchor;
+}
+export async function deleteAnchor(db: SupabaseClient, id: string) {
+  const { error } = await db.from('inventory_anchors').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 const M_LAT = 111320;
@@ -124,7 +147,7 @@ async function callFn<T>(body: Record<string, unknown>): Promise<T> {
 }
 export const aiStatus = () => callFn<AiStatus>({ action: 'status' });
 export const aiSuggest = (poleId: string) =>
-  callFn<{ ok: boolean; provider: string; model: string; photos: number; cost_usd: number; added: number; dropped: string[] }>({ action: 'suggest', pole_id: poleId });
+  callFn<{ ok: boolean; provider: string; model: string; photos: number; cost_usd: number; added: number; points?: number; dropped: string[]; kept_sample?: boolean }>({ action: 'suggest', pole_id: poleId });
 
 export const poleLabel = (p: Pick<InvPole, 'id' | 'label'>) => p.label || 'GV-' + p.id.replace(/-/g, '').slice(0, 6).toUpperCase();
 export const confLabel = (c: number | null) => (c == null ? '' : c >= 0.8 ? 'High' : c >= 0.6 ? 'Medium' : 'Low');

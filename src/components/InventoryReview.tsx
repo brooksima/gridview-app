@@ -7,20 +7,25 @@ import type { Pole } from '../lib/poles';
 import { isNadir } from '../lib/poles';
 import { slotOf, INVENTORY_SLOTS, SLOT_LABEL } from '../lib/angles';
 import {
-  type InvItem, type InvPole, WIRE_TYPES, STATUS_LABEL,
-  ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, wireLabel,
+  type InvItem, type InvPole, type InvAnchor, WIRE_TYPES, STATUS_LABEL,
+  ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, wireLabel, saveAnchor, deleteAnchor,
 } from '../lib/inventory';
+import Callouts, { LabelsToggle, useLabelsPref, type Callout } from './Callouts';
+import PhotoLightbox from './PhotoLightbox';
 import { loadCatalog, unitLookup, guessBulletin, descOf, type CatUnit } from '../lib/rusCatalog';
 import UnitPicker from './UnitPicker';
 
 type Props = {
-  db: SupabaseClient; profile: Profile; pole: Pole; company: string; inv: InvPole | null; items: InvItem[];
-  canEdit: boolean; demo?: boolean; onClose: () => void; onChanged: (pole: InvPole | null, items: InvItem[]) => void;
+  db: SupabaseClient; profile: Profile; pole: Pole; company: string; inv: InvPole | null; items: InvItem[]; anchors?: InvAnchor[];
+  canEdit: boolean; demo?: boolean; onClose: () => void; onChanged: (pole: InvPole | null, items: InvItem[], anchors?: InvAnchor[]) => void;
 };
 
-export default function InventoryReview({ db, pole, company, inv: inv0, items: items0, canEdit, demo = false, onClose, onChanged }: Props) {
+export default function InventoryReview({ db, profile, pole, company, inv: inv0, items: items0, anchors: anchors0 = [], canEdit, demo = false, onClose, onChanged }: Props) {
   const [inv, setInv] = useState<InvPole | null>(inv0);
   const [items, setItems] = useState<InvItem[]>(items0);
+  const [anchors, setAnchors] = useState<InvAnchor[]>(anchors0);
+  const [place, setPlace] = useState<string | null>(null); // item whose label point is being placed
+  const [labels, setLabels] = useLabelsPref();
   const [units, setUnits] = useState<CatUnit[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(''); const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
@@ -44,14 +49,38 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
   const photoById = useMemo(() => new Map(pole.photos.map((p) => [p.id, p])), [pole]);
   const thumb = (p?: Photo | null) => (p ? urls[p.thumb_path ?? p.storage_path] : undefined);
 
-  const publish = (np: InvPole | null, ni: InvItem[]) => { setInv(np); setItems(ni); onChanged(np, ni); };
+  const publish = (np: InvPole | null, ni: InvItem[], na: InvAnchor[]) => { setInv(np); setItems(ni); setAnchors(na); onChanged(np, ni, na); };
   const reload = async (pid: string) => {
     const [{ data: p }, { data: its }] = await Promise.all([
       db.from('inventory_poles').select('*').eq('id', pid).maybeSingle(),
       db.from('inventory_items').select('*').eq('pole_id', pid).order('created_at'),
     ]);
-    publish((p as InvPole) ?? null, (its ?? []) as InvItem[]);
+    const ni = (its ?? []) as InvItem[];
+    const { data: an } = ni.length ? await db.from('inventory_anchors').select('*').in('item_id', ni.map((i) => i.id)) : { data: [] };
+    publish((p as InvPole) ?? null, ni, (an ?? []) as InvAnchor[]);
   };
+  // Label points: the owner, or the pilot who uploaded that photo, may place or move them.
+  const canPoint = (ph: Photo) => canEdit && (profile.role === 'owner' || ph.pilot_id === profile.id);
+  const putPoint = (itemId: string, ph: Photo, x: number, y: number) => run('pt', async () => {
+    const a = await saveAnchor(db, itemId, ph.id, x, y);
+    const na = [...anchors.filter((z) => z.id !== a.id && !(z.item_id === itemId && z.photo_id === ph.id)), a];
+    setPlace(null); setMsg('Label point saved.'); setAnchors(na); onChanged(inv, items, na);
+  });
+  const dropPoint = (a: InvAnchor) => run('pt', async () => {
+    await deleteAnchor(db, a.id);
+    const na = anchors.filter((z) => z.id !== a.id); setAnchors(na); onChanged(inv, items, na);
+  });
+  const calloutsFor = (ph: Photo): Callout[] => {
+    const byId = new Map(items.map((i) => [i.id, i]));
+    return anchors.filter((a) => a.photo_id === ph.id).flatMap((a) => {
+      const it = byId.get(a.item_id);
+      if (!it || it.kind !== 'rus_unit' || it.status === 'rejected' || !(canEdit || demo || it.status === 'confirmed')) return [];
+      return [{ id: a.id, x: a.x, y: a.y, code: it.value, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' }];
+    });
+  };
+  const moveOn = (ph: Photo) => (canPoint(ph) ? (id: string, x: number, y: number) => { const a = anchors.find((z) => z.id === id); if (a) putPoint(a.item_id, ph, x, y); } : undefined);
+  const placeOn = (ph: Photo) => (place && canPoint(ph) ? (x: number, y: number) => putPoint(place, ph, x, y) : undefined);
+  const activeOn = (ph: Photo) => (place ? anchors.find((a) => a.item_id === place && a.photo_id === ph.id)?.id ?? null : null);
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setErr(''); setMsg('');
     try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
@@ -62,12 +91,13 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
     const p = await ensureInvPole(pole); // refreshes the pole's photo list, so newly tagged 0°/180° photos are included
     const r = await aiSuggest(p.id);
     await reload(p.id);
-    setMsg(r.provider === 'mock' ? 'Demo suggestions added (free demo mode, no AI used).'
-      : 'AI looked at ' + r.photos + ' photo' + (r.photos === 1 ? '' : 's') + ' (about $' + r.cost_usd.toFixed(4) + '). Check each item below.');
+    setMsg(r.kept_sample ? 'This demo pole keeps its sample labels (free demo mode, no AI used).' : r.provider === 'mock' ? 'Demo suggestions added (free demo mode, no AI used).'
+      : 'AI looked at ' + r.photos + ' photo' + (r.photos === 1 ? '' : 's') + ' (about $' + r.cost_usd.toFixed(4) + ').' + (r.points ? ' It also pointed to ' + r.points + ' part' + (r.points === 1 ? '' : 's') + ' on the photos.' : '') + ' Check each item below.');
   });
   const setStatus = (it: InvItem, status: InvItem['status']) => run('i' + it.id, async () => {
     const { error } = await supabase.from('inventory_items').update({ status }).eq('id', it.id);
     if (error) throw new Error(error.message);
+    if (status === 'confirmed') await db.from('inventory_anchors').update({ status: 'confirmed' }).eq('item_id', it.id).eq('status', 'suggested');
     await reload(it.pole_id);
   });
   const undo = (it: InvItem) => run('i' + it.id, async () => {
@@ -103,6 +133,8 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
     const p = await ensure();
     const sug = items.filter((x) => x.status === 'suggested').map((x) => x.id);
     if (sug.length) { const { error } = await supabase.from('inventory_items').update({ status: 'confirmed' }).in('id', sug); if (error) throw new Error(error.message); }
+    const ids = items.filter((x) => x.kind === 'rus_unit' && x.status !== 'rejected').map((x) => x.id);
+    if (ids.length) await db.from('inventory_anchors').update({ status: 'confirmed' }).in('item_id', ids).eq('status', 'suggested');
     const { error } = await supabase.from('inventory_poles').update({ status: 'confirmed' }).eq('id', p.id);
     if (error) throw new Error(error.message);
     await reload(p.id); setMsg('Saved. This pole\'s inventory is confirmed.');
@@ -138,6 +170,17 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
           {it.note && it.kind === 'splice' && <small className="ivnote">{it.note}</small>}
         </div>
       </div>
+      {it.kind === 'rus_unit' && canPoint(cur) && (() => {
+        const a = anchors.find((z) => z.item_id === it.id && z.photo_id === cur.id);
+        const pb = busy === 'pt';
+        return <div className="ivb sm ivpt">
+          {place === it.id
+            ? <><span className="ivpthint">Tap the part on the {viewLabel(cur)} photo</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
+            : <><button className="chg" disabled={pb} onClick={() => { setPlace(it.id); setLabels(true); }}>📍 {a ? 'Move label point' : 'Point to it on photo'}</button>
+              {a && <button className="chg" disabled={pb} onClick={() => dropPoint(a)}>Remove point</button>}
+              {a && a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</>}
+        </div>;
+      })()}
       {canEdit && (it.status === 'suggested'
         ? <div className="ivb">
           <button className="yes" disabled={b} onClick={() => setStatus(it, 'confirmed')}>✓ Yes</button>
@@ -160,9 +203,17 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
           <small>{pole.lat.toFixed(5)}, {pole.lng.toFixed(5)} · {pole.photos.length} photo{pole.photos.length === 1 ? '' : 's'}</small></div>
         <span className={'ivst ' + st}>{st === 'confirmed' ? '✓ ' : ''}{STATUS_LABEL[st]}</span>
       </div>
-      <button className="ivprev" onClick={() => (splicePick ? addSplice(cur) : setBig(cur))} aria-label={splicePick ? 'Mark splice on this photo' : 'Open photo full screen'}>
-        <Preview db={db} p={cur} thumb={thumb(cur)} />
-        <span className="ptag">{viewLabel(cur)}</span><span className="ivzoom">⤢</span></button>
+      <div className={'ivprev' + (place ? ' placing' : '')} role="button" tabIndex={0}
+        onClick={() => (splicePick ? addSplice(cur) : place ? undefined : canPoint(cur) ? undefined : setBig(cur))}
+        aria-label={splicePick ? 'Mark splice on this photo' : place ? 'Tap the part' : 'Photo'}>
+        <div className="ivprev-in">
+          <Preview db={db} p={cur} thumb={thumb(cur)} />
+          {(labels || place) && <Callouts key={cur.id} callouts={calloutsFor(cur)} fit="contain" size="md" onMove={moveOn(cur)} onPlace={placeOn(cur)} active={activeOn(cur)} />}
+        </div>
+        <span className="ptag">{viewLabel(cur)}</span>
+        {calloutsFor(cur).length > 0 && <LabelsToggle on={labels} set={setLabels} count={calloutsFor(cur).length} />}
+        <button className="ivzoom" onClick={(e) => { e.stopPropagation(); setBig(cur); }} aria-label="Open photo full screen">⤢</button></div>
+      {place && <p className="ivpickmsg">📍 Tap the <b>{items.find((i) => i.id === place)?.value}</b> part on the photo. Use ⤢ for a bigger photo. <button className="lnkbtn" onClick={() => setPlace(null)}>Cancel</button></p>}
       <div className="strip ivstrip" aria-label="The pole's 0° and 180° photos">
         {invPhotos.map((p) => <button key={p.id} aria-pressed={p.id === cur.id} className={'th' + (p.id === cur.id ? ' on' : '') + (splicePick ? ' pick' : '')} onClick={() => (splicePick ? addSplice(p) : setCur(p))}
           title={viewLabel(p)}>
@@ -218,8 +269,9 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
 
     {picker && <UnitPicker units={units} defaultBulletin={poleBulletin} busy={busy === 'pick'} onPick={pickUnit} onClose={() => setPicker(null)}
       current={picker.itemId ? items.find((i) => i.id === picker.itemId)?.value : undefined} />}
-    {big && <div className="ivbig" role="dialog" aria-label="Photo" onClick={() => setBig(null)}>
-      <BigPhoto db={db} p={big} /><button className="x" aria-label="Close">✕</button></div>}
+    {big && <BigPhoto db={db} p={big} thumb={thumb(big)} callouts={calloutsFor(big)} onClose={() => setBig(null)}
+      onMove={moveOn(big)} onPlace={placeOn(big)} active={activeOn(big)}
+      hint={place && canPoint(big) ? 'Tap the ' + (items.find((i) => i.id === place)?.value ?? '') + ' part' : canPoint(big) && calloutsFor(big).length ? 'Drag a dot to move a label point' : undefined} />}
   </div>;
 }
 
@@ -230,10 +282,11 @@ function Preview({ db, p, thumb }: { db: SupabaseClient; p: Photo; thumb?: strin
   return <>{thumb && <img src={thumb} alt="" />}{full && <img src={full} alt="Inspection photo" className="hi" />}{!thumb && !full && <span className="spin">Loading photo…</span>}</>;
 }
 
-function BigPhoto({ db, p }: { db: SupabaseClient; p: Photo }) {
+function BigPhoto({ db, p, thumb, callouts, onClose, onMove, onPlace, active, hint }: { db: SupabaseClient; p: Photo; thumb?: string; callouts: Callout[]; onClose: () => void;
+  onMove?: (id: string, x: number, y: number) => void; onPlace?: (x: number, y: number) => void; active?: string | null; hint?: string }) {
   const [u, setU] = useState('');
   useEffect(() => { db.storage.from(BUCKET).createSignedUrl(p.storage_path, 3600).then(({ data }) => setU(data?.signedUrl ?? '')); }, [db, p]);
-  return u ? <img src={u} alt="Inspection photo" /> : <div className="spin">Loading photo…</div>;
+  return <PhotoLightbox url={u || null} thumb={thumb} title={viewLabel(p)} callouts={callouts} onClose={onClose} onMove={onMove} onPlace={onPlace} active={active} hint={hint} />;
 }
 
 function viewLabel(p: Photo) {

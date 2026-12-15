@@ -11,7 +11,9 @@ import { canEditPhoto, deletePhoto } from '../lib/tags';
 import EditPhoto from './EditPhoto';
 import { groupPoles, pickMain, isNadir, type Pole } from '../lib/poles';
 import InventoryReview from './InventoryReview';
-import { loadInventory, matchInvPole, STATUS_LABEL, type InvItem, type InvPole } from '../lib/inventory';
+import { loadInventory, matchInvPole, STATUS_LABEL, type InvAnchor, type InvItem, type InvPole } from '../lib/inventory';
+import Callouts, { LabelsToggle, useLabelsPref, type Callout } from './Callouts';
+import PhotoLightbox from './PhotoLightbox';
 import { slotOf, poleChecklist, missingText, INVENTORY_SLOTS, SLOTS, SLOT_LABEL, type Checklist, type Slot } from '../lib/angles';
 import AngleChecklist from './AngleChecklist';
 
@@ -33,7 +35,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
   const fittedRef = useRef(false);
   const spliceRef = useRef<L.LayerGroup | null>(null);
-  const [inv, setInv] = useState<{ poles: InvPole[]; items: InvItem[] }>({ poles: [], items: [] });
+  const [inv, setInv] = useState<{ poles: InvPole[]; items: InvItem[]; anchors: InvAnchor[] }>({ poles: [], items: [], anchors: [] });
   const [invOpen, setInvOpen] = useState(false);
   useEffect(() => { loadInventory(db).then(setInv).catch(() => {}); }, [db]);
 
@@ -50,6 +52,9 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       }
       if (cancel) return;
       setPhotos(all); setLoading(false);
+      // deep link: ?photo=<id> opens that photo (used for sharing a labeled photo and for screenshots)
+      const want = new URLSearchParams(window.location.search).get('photo');
+      if (want && all.some((p) => p.id === want)) setSelId(want);
       const ids = [...new Set(all.map((p) => p.pilot_id).filter((x): x is string => Boolean(x)))];
       if (ids.length && !demo) {
         const { data } = await db.rpc('pilot_names', { ids });
@@ -119,6 +124,17 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const selSlot = sel ? slotOf(sel) : null;
   const onInvPhoto = !!selSlot && INVENTORY_SLOTS.has(selSlot);
   const invTarget = selPole ? (selPole.photos.find((p) => slotOf(p) === '0') ?? selPole.photos.find((p) => slotOf(p) === '180') ?? null) : null;
+  // RUS labels for the selected photo (0°/180° only). Customers see confirmed items; staff and the public demo see suggestions too.
+  const callouts = useMemo<Callout[]>(() => {
+    if (!sel || !onInvPhoto) return [];
+    const byId = new Map(inv.items.map((i) => [i.id, i]));
+    return inv.anchors.filter((a) => a.photo_id === sel.id).flatMap((a) => {
+      const it = byId.get(a.item_id);
+      if (!it || it.kind !== 'rus_unit' || it.status === 'rejected' || a.status === 'rejected') return [];
+      if (!staff && !demo && it.status !== 'confirmed') return [];
+      return [{ id: a.id, x: a.x, y: a.y, code: it.value, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' }];
+    });
+  }, [sel, onInvPhoto, inv.items, inv.anchors, staff, demo]);
   const setSlot = async (p: Photo, slot: Slot | null) => {
     const { data, error } = await db.from('photos').update({ angle_slot: slot, angle_source: 'manual' }).eq('id', p.id).select().single();
     if (error) throw error;
@@ -204,18 +220,22 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
       inventory={invAllowed && onInvPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
       invHint={invAllowed && !onInvPhoto ? { target: invTarget, onGo: () => invTarget && setSelId(invTarget.id) } : null}
-      angles={staff && selPole ? angOf.get(selPole.id) ?? null : null}
+      angles={staff && selPole ? angOf.get(selPole.id) ?? null : null} callouts={callouts}
       onSlot={!demo && sel && canEditPhoto(profile, sel) ? (slot) => setSlot(sel, slot) : null}
       onDeleted={(id) => {
         const rest = selPole?.photos.filter((x) => x.id !== id) ?? [];
         setPhotos((ps) => ps.filter((x) => x.id !== id)); setSelId(rest.length ? pickMain(rest).id : null);
       }} />
     {invOpen && selPole && <InventoryReview db={db} profile={profile} pole={selPole} company={coName(selPole.company_id)} inv={selInv}
-      items={selInv ? inv.items.filter((i) => i.pole_id === selInv.id) : []} canEdit={canEditInv(selPole)} demo={demo} onClose={() => setInvOpen(false)}
-      onChanged={(np, ni) => setInv((cur) => {
+      items={selInv ? inv.items.filter((i) => i.pole_id === selInv.id) : []}
+      anchors={selInv ? inv.anchors.filter((a) => inv.items.some((i) => i.id === a.item_id && i.pole_id === selInv.id)) : []}
+      canEdit={canEditInv(selPole)} demo={demo} onClose={() => setInvOpen(false)}
+      onChanged={(np, ni, na) => setInv((cur) => {
         if (!np) return cur;
         const poles = cur.poles.some((p) => p.id === np.id) ? cur.poles.map((p) => (p.id === np.id ? np : p)) : [...cur.poles, np];
-        return { poles, items: [...cur.items.filter((i) => i.pole_id !== np.id), ...ni] };
+        const old = new Set(cur.items.filter((i) => i.pole_id === np.id).map((i) => i.id));
+        return { poles, items: [...cur.items.filter((i) => i.pole_id !== np.id), ...ni],
+          anchors: na ? [...cur.anchors.filter((a) => !old.has(a.item_id)), ...na] : cur.anchors };
       })} />}
     {!demo && editing && <EditPhoto photo={editing} companies={companies} onClose={() => setEditing(null)}
       onSaved={(np) => { setPhotos((ps) => ps.map((x) => (x.id === np.id ? np : x))); setSelId(np.id); setEditing(null); }} />}
@@ -236,7 +256,8 @@ function uniq(v: (string | null)[]) {
   return [...new Set(v.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, invHint, angles, onSlot }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, invHint, angles, onSlot, callouts }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+  callouts: Callout[];
   invHint: { target: Photo | null; onGo: () => void } | null; angles: Checklist | null; onSlot: ((slot: Slot | null) => Promise<void>) | null;
   onPick: (id: string) => void; onClose: () => void; company: string; pilot: string;
   canEdit: boolean; onEdit: () => void; onDeleted: (id: string) => void;
@@ -248,8 +269,11 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
   const [delErr, setDelErr] = useState(''); const [deleting, setDeleting] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const touchX = useRef<number | null>(null);
+  const [labels, setLabels] = useLabelsPref();
+  const [lbOpen, setLbOpen] = useState(false);
   const [slotOpen, setSlotOpen] = useState(false); const [slotBusy, setSlotBusy] = useState(false); const [slotErr, setSlotErr] = useState('');
   useEffect(() => { setConfirmDel(false); setDelErr(''); setSlotOpen(false); setSlotErr(''); }, [photo?.id]);
+  useEffect(() => { if (!photo) setLbOpen(false); }, [photo]);
   const saveSlot = async (s: Slot | null) => {
     if (!onSlot) return;
     setSlotBusy(true); setSlotErr('');
@@ -279,6 +303,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
     if (!photo) return;
     const k = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest?.('input,textarea,select')) return;
+      if (lbOpen) return;
       if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
@@ -293,12 +318,15 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
     {photo && <>
       <div className="photo tall main" onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
         onTouchEnd={(e) => { const x0 = touchX.current; touchX.current = null; if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 45) go(dx < 0 ? 1 : -1); }}>
-        <a href={full ?? undefined} target="_blank" rel="noreferrer" className="mainlink">
+        <div role="button" tabIndex={0} aria-label="Open photo full screen" className="mainlink" onClick={() => setLbOpen(true)}
+          onKeyDown={(e) => { if (e.key === 'Enter') setLbOpen(true); }}>
           {thumb || full ? <>
             {thumb && <img src={thumb} alt={photo.original_name ?? 'Inspection photo'} />}
             {full && <img key={photo.id} src={full} alt="" aria-hidden className={'hi' + (fullOk === photo.id ? ' on' : '')} onLoad={() => setFullOk(photo.id)} />}
+            {labels && callouts.length > 0 && <Callouts key={photo.id} callouts={callouts} fit="cover" size="sm" inset={n > 1 ? 52 : 8} />}
           </> : 'Loading photo…'}
-        </a>
+        </div>
+        {callouts.length > 0 && <LabelsToggle on={labels} set={setLabels} count={callouts.length} />}
         {s !== 'none' && <span className="bad" style={{ background: SEV_COLOR[s] }}>{SEV_LABEL[s].toUpperCase()}</span>}
         <span className="ptag" data-slot={slotOf(photo) ?? ''}>{slotText(slotOf(photo))}</span>
         {n > 1 && <>
@@ -344,7 +372,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
         <div className="cell"><div className="l">Pilot</div><div className="v">{pilot}</div></div>
       </div>
       <div className="btns">
-        {full && <a className="btn p" href={full} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>Full photo</a>}
+        {(full || thumb) && <button className="btn p" onClick={() => setLbOpen(true)}>Full photo</button>}
         {photo.has_gps && <a className="btn s" style={{ textDecoration: 'none', color: 'inherit' }} target="_blank" rel="noreferrer"
           href={`https://www.google.com/maps/search/?api=1&query=${pole && isNadir(pole.main) ? `${pole.lat},${pole.lng}` : `${photo.lat},${photo.lng}`}`}>Directions</a>}
       </div>
@@ -353,6 +381,8 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
       {invHint && <div className="invhint">📋 Pole inventory is on this pole's <b>0°</b> and <b>180°</b> photos.
         {invHint.target ? <button className="btn s" onClick={invHint.onGo}>Go to the {SLOT_LABEL[slotOf(invHint.target) as Slot]} photo</button>
           : <span> {onSlot ? 'Set one photo here as 0° or 180° (Set angle above) to use it.' : 'None of the photos here is tagged 0° or 180° yet.'}</span>}</div>}
+      {lbOpen && <PhotoLightbox url={full} thumb={thumb} title={slotText(slotOf(photo)) + (n > 1 ? ' · photo ' + (idx + 1) + ' of ' + n : '')}
+        callouts={callouts} onClose={() => setLbOpen(false)} />}
       {canEdit && !confirmDel && <div className="btns">
         <button className="btn s" onClick={onEdit}>✏️ Edit</button>
         <button className="btn s" style={{ color: '#ff8a8a', borderColor: 'rgba(255,90,90,.5)' }} onClick={() => setConfirmDel(true)}>🗑 Delete photo</button>

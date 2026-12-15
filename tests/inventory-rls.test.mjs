@@ -16,6 +16,9 @@ const anon = await client();
 for (const t of ['ai_settings','ai_usage','inventory_corrections']) { const { data, error } = await anon.from(t).select('*'); ok('anon cannot read '+t, !!error || (data??[]).length===0); }
 { const { error } = await anon.from('inventory_poles').insert({ company_id: DEMO, lat: 41, lng: -83 }); ok('anon cannot add poles', !!error); }
 { const { data } = await anon.from('rus_units').select('code').limit(5); ok('anon can read RUS unit list', (data??[]).length===5); }
+{ const a = await cnt(anon,'inventory_anchors'); ok('anon sees only demo label points', a.length>0 && a.every(x=>x.company_id===DEMO), a.length+' points'); }
+{ const a = (await cnt(anon,'inventory_anchors'))[0]; const { error } = await anon.from('inventory_anchors').update({ x: 0.01 }).eq('id', a.id).select();
+  const b = (await cnt(anon,'inventory_anchors', q=>q.eq('id', a.id)))[0]; ok('anon cannot move label points', b.x===a.x, error?.message); }
 
 // Customer / full-pilot / pending roles are covered by tests/inventory-rls-sim.sql (temp users, rolled back).
 
@@ -32,5 +35,15 @@ ok('Reviewer can open a Demo pole', !pe && pole?.company_id===DEMO, pe?.message)
   ok('Item company is forced to the pole company / AI fields not spoofable', ins?.company_id===DEMO && ins.source==='human' && ins.ai_value===null, JSON.stringify(ins)); 
   const { data: corr } = await rv.from('inventory_corrections').select('*').eq('item_id', ins.id); ok('Crew edit is logged as a correction', (corr??[]).length===1 && corr[0].action==='add');
   await rv.from('inventory_items').delete().eq('id', ins.id); }
+
+// label points: the reviewer is a Demo pilot but did not upload the Darby Rd photos, so can't move or add points there
+{ const a = (await cnt(rv,'inventory_anchors', q=>q.limit(1)))[0];
+  const { data } = await rv.from('inventory_anchors').update({ x: 0.02 }).eq('id', a.id).select(); ok('Reviewer cannot move points on photos they did not upload', (data??[]).length===0);
+  const { error } = await rv.from('inventory_anchors').insert({ item_id: a.item_id, photo_id: a.photo_id, x: .5, y: .5 }); ok('Reviewer cannot add points on photos they did not upload', !!error, error?.message); }
+{ const { data: sp } = await rv.from('inventory_poles').select('id').eq('ai_provider','sample').eq('public_demo', true).limit(1);
+  const before = (await cnt(rv,'inventory_items', q=>q.eq('pole_id', sp[0].id))).length;
+  const r = await rv.functions.invoke('inventory-ai', { body: { action: 'suggest', pole_id: sp[0].id } });
+  const after = (await cnt(rv,'inventory_items', q=>q.eq('pole_id', sp[0].id))).length;
+  ok('Demo sample labels survive "Ask AI again"', r.data?.ok && before===after && before>0, before+' -> '+after); }
 
 console.log('\n'+pass+' passed, '+fail+' failed'); process.exit(fail?1:0);
