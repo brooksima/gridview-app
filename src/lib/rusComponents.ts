@@ -47,5 +47,5 @@ export const MATERIAL: Record<string, string> = {
   'a-f': 'Insulator, pin type + crossarm pin', g: 'Crossarm, 8\'-0"', i: 'Bolt, carriage, 3/8"', 'i-ek': 'Bolt, carriage + locknut', j: 'Screw, lag, 1/2" x 4"',
   k: 'Insulator, suspension', n: 'Bolt, double arming, 5/8"', 'n-d-ek': 'Bolt, double arming + washer + locknut', aa: 'Nut, eye, 5/8"', 'aa-ek': 'Nut, eye + locknut',
   bs: 'Bolt, single upset', cm: 'Insulator, spool, 3"', cu: 'Brace, 28"', da: 'Bracket, insulated', ec: 'Bracket, offset neutral', ek: 'Locknut',
-  'd-ek': 'Washer, square + locknut',
+  'd-ek': 'Washer, square + locknut', 'bs-cm': 'Bolt, single upset + spool insulator',
 };
