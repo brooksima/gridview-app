@@ -5,10 +5,13 @@ import { makeThumb, readMeta, fmtTime } from '../lib/media';
 import { useTagValues } from '../lib/tags';
 import { currentPosition } from '../lib/geo';
 import { enqueue, subscribe, remove, clearDone, run, type QueueState } from '../lib/queue';
+import { analyzeBatch, type BatchResult } from '../lib/batchCheck';
+import { BatchAngles } from './AngleChecklist';
 
 interface Item {
   key: string; file: File; thumb: Blob | null; thumbUrl: string | null;
   lat: number | null; lng: number | null; takenAt: Date | null; pitch: number | null; thermal: boolean;
+  yaw: number | null; flightYaw: number | null;
   fromPhone: boolean; gpsSource: 'photo' | 'phone' | 'none';
 }
 
@@ -30,6 +33,15 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
   const camRef = useRef<HTMLInputElement>(null);
   const itemsRef = useRef(items); itemsRef.current = items;
   const lastDone = useRef(0);
+  // angle check (0/90/180/270/nadir/thermal per pole) for the photos about to be uploaded, and for the last uploaded batch
+  const [check, setCheck] = useState<BatchResult | null>(null);
+  const [lastCheck, setLastCheck] = useState<BatchResult | null>(null);
+  const checkSeq = useRef(0);
+  useEffect(() => {
+    if (!items.length || reading > 0) { if (!items.length) setCheck(null); return; }
+    const seq = ++checkSeq.current;
+    analyzeBatch(company || null, items).then((r) => { if (seq === checkSeq.current) setCheck(r); }).catch(() => {});
+  }, [items, company, reading]);
 
   useEffect(() => { if (!company && allowed.length === 1) setCompany(allowed[0].id); }, [allowed, company]);
   useEffect(() => subscribe(setQ), []);
@@ -43,7 +55,7 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
   const addFiles = async (files: FileList | null, fromPhone = false) => {
     if (!files?.length) return;
     const list = Array.from(files);
-    setReading((r) => r + list.length); setMsg('');
+    setReading((r) => r + list.length); setMsg(''); setLastCheck(null);
     // photos taken with the phone camera: tag them with where the phone is right now
     const here = fromPhone ? await currentPosition() : null;
     for (const file of list) {
@@ -51,7 +63,7 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
       let lat = meta.lat, lng = meta.lng, gpsSource: Item['gpsSource'] = lat != null ? 'photo' : 'none';
       if (lat == null && here) { lat = here.lat; lng = here.lng; gpsSource = 'phone'; }
       const it: Item = { key: crypto.randomUUID(), file, thumb, thumbUrl: thumb ? URL.createObjectURL(thumb) : null,
-        lat, lng, takenAt: meta.takenAt ?? (fromPhone ? new Date() : null), pitch: meta.pitch, thermal: meta.thermal, fromPhone, gpsSource };
+        lat, lng, takenAt: meta.takenAt ?? (fromPhone ? new Date() : null), pitch: meta.pitch, thermal: meta.thermal, yaw: meta.yaw, flightYaw: meta.flightYaw, fromPhone, gpsSource };
       setItems((prev) => [...prev, it]); setReading((r) => r - 1);
     }
   };
@@ -60,14 +72,17 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
     if (!company) { setCoErr(true); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     if (!items.length) return;
     clearDone(); lastDone.current = 0;
+    const ac = await analyzeBatch(company, items).catch(() => null);
+    const slotFor = (k: string) => ac?.slots[k] ?? null;
     await enqueue(items.map((it) => ({
       id: crypto.randomUUID(), file: it.file, name: it.file.name || 'photo.jpg', type: it.file.type || 'image/jpeg', thumb: it.thumb,
       row: { company_id: company, territory: territory.trim() || null, circuit: circuit.trim() || null, issue: issue.trim() || null,
-        severity, lat: it.lat, lng: it.lng, taken_at: it.takenAt?.toISOString() ?? null, gimbal_pitch: it.pitch, is_thermal: it.thermal, pilot_id: profile.id },
+        severity, lat: it.lat, lng: it.lng, taken_at: it.takenAt?.toISOString() ?? null, gimbal_pitch: it.pitch, is_thermal: it.thermal, pilot_id: profile.id,
+        gimbal_yaw: it.yaw, flight_yaw: it.flightYaw, angle_slot: slotFor(it.key), angle_source: slotFor(it.key) ? 'auto' : null },
       addedAt: Date.now(), attempts: 0,
     })));
     items.forEach((i) => i.thumbUrl && URL.revokeObjectURL(i.thumbUrl));
-    setItems([]);
+    setItems([]); setCheck(null); setLastCheck(ac);
     setMsg(navigator.onLine ? '' : 'No signal right now. Your photos are saved on this device and will upload automatically when you are back online.');
   };
 
@@ -111,6 +126,7 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
     </div>}
     {queue.length === 0 && done.length > 0 && <div className="okmsg">{done.length} photo{done.length > 1 ? 's' : ''} uploaded.
       <button className="ab line" onClick={() => onFixBatch(done)}>Fix tags for this batch ({done.length})</button></div>}
+    {items.length === 0 && lastCheck && <BatchAngles r={lastCheck} after />}
 
     <div className="lbl">Tag these photos</div>
     <div className={'fld' + (coErr && !company ? ' err' : '')}>
@@ -157,6 +173,7 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
           className={'th' + (i.lat == null ? ' ng' : '')}
           style={{ backgroundImage: i.thumbUrl ? 'url(' + i.thumbUrl + ')' : undefined }} />)}
       </div>
+      {check && reading === 0 && <BatchAngles r={check} />}
     </>}
     {msg && !(msg.startsWith('No signal') && (q?.online || !queue.length)) && <div className="okmsg">{msg}</div>}
     <div style={{ height: 110 }} />

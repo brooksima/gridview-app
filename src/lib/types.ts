@@ -15,6 +15,9 @@ export interface Photo {
   original_name: string | null; lat: number | null; lng: number | null; has_gps: boolean;
   taken_at: string | null; pilot_id: string | null; created_at: string; public_demo?: boolean;
   gimbal_pitch: number | null; is_thermal: boolean;
+  /** camera heading (deg), aircraft heading (deg), required-shot slot at the pole (see lib/angles.ts) */
+  gimbal_yaw?: number | null; flight_yaw?: number | null;
+  angle_slot?: '0' | '90' | '180' | '270' | 'nadir' | 'thermal' | null; angle_source?: 'auto' | 'manual' | 'backfill' | null;
 }
 
 /** The sample company shown in the public demo (and to the App Review login). */

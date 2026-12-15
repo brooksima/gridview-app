@@ -153,6 +153,27 @@ insert/update/delete policies. Check with `tests/demo-anon.sh` (logged out) and 
 - The main photo is the **nadir** shot (`photos.gimbal_pitch` ≤ -75°, i.e. DJI XMP `GimbalPitchDegree` near -90; visual is preferred over thermal). If there's no nadir, it's the worst-severity finding, else the first visual photo.
 - `gimbal_pitch` / `is_thermal` (migration `20261027230000_photo_gimbal.sql`) are read from DJI XMP at upload time. Demo rows were backfilled from the photos' own XMP or a simultaneous wide/zoom/thermal frame of the same capture. No RLS changes were needed.
 
+## Photo angles (0° / 90° / 180° / 270° / Nadir / Thermal)
+Every pole should have a 0°, 90°, 180° and 270° side shot, a Nadir (straight-down) shot, and one Thermal shot if the drone has a thermal camera.
+- **On upload** (web and the iOS/Android app, including the offline queue) the app reads the DJI drone data straight from the
+  original file on the device, before any thumbnail/resize: `GimbalYawDegree` (camera heading), `FlightYawDegree`,
+  `GimbalPitchDegree` (XMP) and EXIF `GPSImgDirection` as a fallback for phone photos (`src/lib/media.ts`). Stored in
+  `photos.gimbal_yaw`, `flight_yaw`, `gimbal_pitch`, plus the computed `angle_slot` and `angle_source` (migration `20261215210000_photo_angles.sql`).
+- **The pole's 0°** (`src/lib/angles.ts`): side angles are relative to the pole, not compass directions. The app doesn't know the
+  line bearing, so 0° = the camera heading of the **first visual side shot** taken at that pole (earliest capture time). If the pole
+  already has a 0° photo with a heading (earlier batch), that heading is used so batches line up. Other side shots get the nearest of
+  0/90/180/270 (±45°). Thermal photos fill Thermal; visual photos with pitch ≤ −75° fill Nadir.
+- **Override:** owner (any photo) and pilots (their own photos) tap **Set angle** in the pole panel. `angle_source = 'manual'`.
+- **Warnings:** the Upload screen shows a per-pole checklist for the batch before (and after) upload, counting photos already
+  uploaded at that pole when there's signal. The pole panel shows the checklist for staff; staff also see a purple `n/6` badge on
+  map pins of incomplete poles (customers and the public demo don't see the checklist or badge).
+- **Pole inventory (RUS)** is offered only on photos tagged 0° or 180°; the `inventory-ai` edge function sends only those photos to the
+  model and the review screen shows only those two views. Poles with no 0°/180° photo show a hint to set one.
+- **Backfill (Dec 15 2026):** `scripts/backfill-angles.ts` with the yaw/pitch recovered in the photo-cleanup analysis (thermal originals;
+  visuals take their same-capture thermal's values) set 79 photos. The 9 demo inventory poles had no direction data at all, so their
+  0° and 180° photos were picked by looking at the pictures (first face-on crossarm view = 0°, the face-on view from the opposite side = 180°).
+  Photos with no direction data (67 demo, 5 DTE) stay "angle not set" until someone sets them.
+
 ## System inventory (RUS units, wire, splices)
 
 - Crew opens a pole on the map, then taps **📋 Pole inventory**. AI suggestions come up and the crew confirms or fixes each one. Confirmed poles get a green ✓ on the map, and splices show as orange "S" markers.

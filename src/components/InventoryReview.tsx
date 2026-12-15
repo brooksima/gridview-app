@@ -5,6 +5,7 @@ import type { Photo, Profile } from '../lib/types';
 import { DEMO_COMPANY_ID } from '../lib/types';
 import type { Pole } from '../lib/poles';
 import { isNadir } from '../lib/poles';
+import { slotOf, INVENTORY_SLOTS, SLOT_LABEL } from '../lib/angles';
 import {
   type InvItem, type InvPole, type RusUnit, WIRE_TYPES, UNIT_GROUPS, STATUS_LABEL,
   loadRusUnits, ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, unitDesc, wireLabel,
@@ -24,7 +25,10 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
   const [picker, setPicker] = useState<{ itemId?: string } | null>(null);
   const [splicePick, setSplicePick] = useState(false);
   const [big, setBig] = useState<Photo | null>(null);
-  const [cur, setCur] = useState<Photo>(pole.main);
+  // Only the pole's 0° and 180° photos carry the inventory (the AI looks at just these two views).
+  const invPhotos = useMemo(() => pole.photos.filter((p) => { const s = slotOf(p); return !!s && INVENTORY_SLOTS.has(s); })
+    .sort((a, b) => (slotOf(a) === '0' ? 0 : 1) - (slotOf(b) === '0' ? 0 : 1)), [pole]);
+  const [cur, setCur] = useState<Photo>(invPhotos[0] ?? pole.main);
 
   useEffect(() => { loadRusUnits(db).then(setUnits).catch(() => {}); }, [db]);
   const unitBy = useMemo(() => new Map(units.map((u) => [u.code, u])), [units]);
@@ -52,7 +56,7 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
   const ensure = async () => inv ?? (await ensureInvPole(pole));
 
   const getAi = () => run('ai', async () => {
-    const p = await ensure();
+    const p = await ensureInvPole(pole); // refreshes the pole's photo list, so newly tagged 0°/180° photos are included
     const r = await aiSuggest(p.id);
     await reload(p.id);
     setMsg(r.provider === 'mock' ? 'Demo suggestions added (free demo mode, no AI used).'
@@ -155,17 +159,18 @@ export default function InventoryReview({ db, pole, company, inv: inv0, items: i
       </div>
       <button className="ivprev" onClick={() => (splicePick ? addSplice(cur) : setBig(cur))} aria-label={splicePick ? 'Mark splice on this photo' : 'Open photo full screen'}>
         <Preview db={db} p={cur} thumb={thumb(cur)} />
-        <span className="ptag">{cur.is_thermal ? 'Thermal' : isNadir(cur) ? 'Top-down' : 'Side view'}</span><span className="ivzoom">⤢</span></button>
-      <div className="strip ivstrip" aria-label="Photos at this pole">
-        {pole.photos.map((p) => <button key={p.id} aria-pressed={p.id === cur.id} className={'th' + (p.id === cur.id ? ' on' : '') + (splicePick ? ' pick' : '')} onClick={() => (splicePick ? addSplice(p) : setCur(p))}
-          title={p.is_thermal ? 'Thermal' : isNadir(p) ? 'Top-down' : 'Side view'}>
-          {thumb(p) ? <img src={thumb(p)} alt="" loading="lazy" /> : null}{isNadir(p) ? <em>⬇</em> : p.is_thermal ? <em>IR</em> : null}</button>)}
+        <span className="ptag">{viewLabel(cur)}</span><span className="ivzoom">⤢</span></button>
+      <div className="strip ivstrip" aria-label="The pole's 0° and 180° photos">
+        {invPhotos.map((p) => <button key={p.id} aria-pressed={p.id === cur.id} className={'th' + (p.id === cur.id ? ' on' : '') + (splicePick ? ' pick' : '')} onClick={() => (splicePick ? addSplice(p) : setCur(p))}
+          title={viewLabel(p)}>
+          {thumb(p) ? <img src={thumb(p)} alt="" loading="lazy" /> : null}<em>{SLOT_LABEL[slotOf(p)!]}</em></button>)}
       </div>
+      {!invPhotos.length && <p className="ivpickmsg">No photo at this pole is tagged 0° or 180° yet. Close this, open the pole's side photos and use “Set angle”.</p>}
       {splicePick && <p className="ivpickmsg">Tap the photo that shows the splice. <button className="lnkbtn" onClick={() => setSplicePick(false)}>Cancel</button></p>}
       </div><div className="ivright">
 
       {canEdit && <>
-        <button className="btn p ivai" disabled={!!busy} onClick={getAi}>{busy === 'ai' ? 'Looking at the photos…' : items.some((i) => i.source === 'ai') ? '✨ Ask AI again' : '✨ Get AI suggestions'}</button>
+        <button className="btn p ivai" disabled={!!busy || !invPhotos.length} onClick={getAi}>{busy === 'ai' ? 'Looking at the photos…' : items.some((i) => i.source === 'ai') ? '✨ Ask AI again' : '✨ Get AI suggestions'}</button>
         <p className="sub ivhelp">{isDemoCo ? 'Demo poles use free sample suggestions, no AI account needed.' : 'The AI suggests, you decide. Tap ✓ Yes, ✎ Change or ✕ No on each item.'}</p>
       </>}
       {demo && <p className="sub ivhelp">Sample inventory for the demo. On real jobs the AI suggests and the crew confirms each item.</p>}
@@ -250,4 +255,9 @@ function UnitPicker({ units, current, busy, onPick, onClose }: { units: RusUnit[
       <p className="sub">Codes from USDA RUS Bulletin 1728F-804 (12.47/7.2 kV). For 24.9 kV lines (1728F-803) the same units carry a "V" in front, e.g. VC1.11.</p>
     </div>
   </div>;
+}
+
+function viewLabel(p: Photo) {
+  const s = slotOf(p);
+  return s === 'nadir' ? 'Top-down' : s === 'thermal' ? 'Thermal' : s ? SLOT_LABEL[s] + ' side' : p.is_thermal ? 'Thermal' : isNadir(p) ? 'Top-down' : 'Side view';
 }

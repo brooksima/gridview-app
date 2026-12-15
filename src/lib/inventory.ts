@@ -1,3 +1,4 @@
+import { slotOf, SLOT_LABEL } from './angles';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabase, BUCKET } from './supabase';
 import type { Company, Photo } from './types';
@@ -182,7 +183,7 @@ export async function buildExport(db: SupabaseClient, companies: Company[], opts
       const ph = s.photo_id ? photos.get(s.photo_id) : undefined;
       spliceRows.push([id, +(s.lat ?? p.lat).toFixed(6), +(s.lng ?? p.lng).toFixed(6), s.status === 'confirmed' ? 'Confirmed' : 'AI suggestion', pct(s.ai_confidence), s.note ?? '', ph ? (ph.is_thermal ? 'Thermal' : 'Visual') : '', ph ? links.get(ph.storage_path) ?? '' : '']);
     }
-    for (const ph of phs) photoRows.push([id, ph.original_name ?? '', ph.is_thermal ? 'Thermal' : isNadir(ph) ? 'Top-down' : 'Side view', fmt(ph.taken_at), links.get(ph.storage_path) ?? '']);
+    for (const ph of phs) photoRows.push([id, ph.original_name ?? '', viewName(ph), fmt(ph.taken_at), links.get(ph.storage_path) ?? '']);
   }
   const H = {
     poles: ['Pole ID', 'Utility', 'Circuit', 'Territory', 'Latitude', 'Longitude', 'RUS units', 'Wire type', 'Wire confidence', 'Splices', 'Splice locations', 'Status', 'Confirmed by', 'Confirmed at (Eastern)', 'Photos', 'Photo links (7 days)'],
@@ -223,3 +224,5 @@ export async function toXlsx(x: Awaited<ReturnType<typeof buildExport>>) {
     sheet('Photos', x.H.photos, x.photoRows, [12, 34, 11, 20, 60]),
   ]).toBlob();
 }
+
+const viewName = (ph: Photo) => { const s = slotOf(ph); return s === 'nadir' ? 'Top-down' : s === 'thermal' ? 'Thermal' : s ? SLOT_LABEL[s] + ' side' : isNadir(ph) ? 'Top-down' : 'Side view'; };

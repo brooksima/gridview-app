@@ -411,3 +411,32 @@ html.sun .ivst.suggested{color:#6b4a00}html.sun .ivst.confirmed{color:#0d6a2f}
   .hdr .hrow{flex-wrap:nowrap}.logo img{height:34px}.logo{padding:2px 6px;border-radius:9px}.hdr .tag{display:none}
   .orgrow{margin-top:4px}.seg{margin-top:6px}.seg button{padding:6px}
 }
+
+/* ── Photo angles: per-pole checklist (0°/90°/180°/270°/Nadir/Thermal), map badge, angle override ── */
+.ang{position:absolute;bottom:-7px;left:-12px;min-width:26px;height:17px;padding:0 4px;border-radius:5px;background:#7a4dff;color:#fff;border:1.5px solid #fff;font:800 10px/14px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.6)}
+.angchk{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:8px}
+.ac{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:56px;padding:6px 2px;border-radius:11px;border:1.5px solid;text-align:center;line-height:1.15}
+.ac i{font-style:normal;font-weight:900;font-size:16px}.ac b{font-size:14px}.ac small{font-size:10.5px;opacity:.85}
+.ac.ok{border-color:rgba(91,214,124,.7);background:rgba(91,214,124,.12);color:#9be8b0}
+.ac.miss{border-color:rgba(160,120,255,.85);border-style:dashed;background:rgba(122,77,255,.14);color:#d4c2ff}
+.angbox{margin-top:12px;padding:12px;border-radius:14px;background:rgba(10,49,80,.55);border:1px solid rgba(142,160,196,.3)}
+.anghd{display:flex;justify-content:space-between;align-items:center;font-size:14px}.anghd span{font-weight:800;font-size:13.5px}
+.angsub{margin:8px 0 0;font-size:13px;line-height:1.35}
+.btn.angset{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;margin-top:10px;min-height:52px;flex-wrap:wrap}.btn.angset small{color:var(--mut);font-weight:600}
+.angbtns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.angbtns .tg{min-height:52px;font-size:15px;font-weight:800;border-radius:12px}
+.angbtns .tg.on{background:rgba(91,214,124,.18);border-color:#5bd67c;color:#9be8b0}
+.angpick .lnkbtn{margin-top:6px}
+.invhint{margin-top:14px;padding:12px 14px;border-radius:14px;border:1.5px dashed rgba(235,181,74,.55);font-size:14px;line-height:1.4}
+.invhint .btn{display:block;width:100%;margin-top:10px;min-height:52px}
+.angcard{margin-top:12px}.angcard.w{border-color:rgba(160,120,255,.7)}.angcard.good{border-color:rgba(91,214,124,.6)}
+.anghead{font-size:15px}
+.angpole{margin-top:12px;padding-top:10px;border-top:1px solid rgba(142,160,196,.2)}.angpt{font-size:13.5px}
+.angunk{display:block;margin-top:6px;color:var(--mut);font-size:12.5px}
+.th em.sl{font-size:10px}.th em.s0,.th em.s180{background:rgba(235,181,74,.92);color:#021f33}
+@media (max-width:420px){.angchk{grid-template-columns:repeat(3,minmax(0,1fr))}.angbtns{grid-template-columns:repeat(3,minmax(0,1fr))}}
+html.sun .angbox{background:#f3f6fa;border-color:#b5c3d4}
+html.sun .ac.ok{background:#d6f3df;color:#0d5a22;border-color:#3aa55a}
+html.sun .ac.miss{background:#efe8ff;color:#3b1d8f;border-color:#6a3fe0}
+html.sun .invhint{border-color:#a87400}
+html.sun .angbtns .tg.on{background:#d6f3df;color:#0d5a22;border-color:#3aa55a}
+

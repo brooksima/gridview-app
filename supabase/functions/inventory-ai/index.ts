@@ -7,6 +7,7 @@
 // Cost controls live in public.ai_settings (owner-only): on/off, provider, model, monthly photo cap,
 // monthly $ budget, max photos per pole, per-company enable. Every call is logged in public.ai_usage.
 // The Demo company always uses the free mock provider unless the owner runs it with AI turned on for Demo.
+// Only the pole's photos tagged 0° and 180° (photos.angle_slot, see src/lib/angles.ts) are sent to the model.
 import postgres from 'npm:postgres@3.4.5';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { encodeBase64 } from 'jsr:@std/encoding@1.0.10/base64';
@@ -42,7 +43,9 @@ function prices(model: string, at = new Date()): [number, number] {
 // Rough pre-call estimate per photo: ~1,300 image tokens + share of the prompt/catalog + output.
 const estPerPhoto = (model: string) => { const [i, o] = prices(model); return (1300 + 1200) * i / 1e6 + 250 * o / 1e6; };
 
-type Photo = { id: string; storage_path: string; thumb_path: string | null; is_thermal: boolean; gimbal_pitch: number | null; lat: number | null; lng: number | null; original_name: string | null };
+type Photo = { id: string; storage_path: string; thumb_path: string | null; is_thermal: boolean; gimbal_pitch: number | null; lat: number | null; lng: number | null; original_name: string | null; angle_slot: string | null };
+/** The only photo angles the inventory uses (keep in sync with INVENTORY_SLOTS in src/lib/angles.ts). */
+const INVENTORY_SLOTS = ['0', '180'];
 type Suggestion = {
   units: { code: string; confidence: number; photo?: number; reason?: string }[];
   wire: { type: string; confidence: number; reason?: string } | null;
@@ -142,14 +145,14 @@ async function catalogText() {
 }
 
 function buildPrompt(catalog: string, photos: Photo[], hints: string[]) {
-  const list = photos.map((p, i) => 'Photo ' + (i + 1) + ': ' + (p.is_thermal ? 'THERMAL (infrared)' : 'visual') + ', ' +
-    (p.gimbal_pitch != null && p.gimbal_pitch <= -75 ? 'top-down (nadir)' : 'oblique side view' + (p.gimbal_pitch != null ? ' (camera pitch ' + Math.round(p.gimbal_pitch) + '°)' : ''))).join('\n');
+  const list = photos.map((p, i) => 'Photo ' + (i + 1) + ': ' + (p.is_thermal ? 'THERMAL (infrared)' : 'visual') + ', side view from the pole\'s ' + p.angle_slot + '° side' +
+    (p.angle_slot === '180' ? ' (the opposite side from the 0° view)' : '') + (p.gimbal_pitch != null ? ' (camera pitch ' + Math.round(p.gimbal_pitch) + '°)' : '')).join('\n');
   return [
     'You are helping a utility build a system inventory of one wood distribution pole from drone inspection photos.',
-    'All photos below show the SAME pole. Identify:',
+    'All photos below show the SAME pole, from two opposite sides (0° and 180°). Identify:',
     '1) The RUS construction assembly units on the pole, using ONLY codes from the catalog below (USDA RUS Bulletin 1728F-804, 12.47/7.2 kV). Include pole-top primary framing (single/double support, deadends, crossarm vs. narrow profile, pin vs. post insulators), neutral, guys, anchors (only if the anchor area is visible), transformers, arresters, cutouts, secondary/service, grounding (only if visible). Do not invent codes. Prefer the base code when a variant cannot be told apart.',
     '2) The primary conductor type judged by color/appearance: ACSR (aluminum strands, often darker/duller with a steel core look), AAC or AAAC (bright, uniform aluminum), Copper (brown/green patina), Covered (tree wire with a black/gray jacket), or Unknown. Do NOT estimate wire size or diameter.',
-    '3) Splices on the conductors near this pole (compression or automatic splice sleeves on the span). Use thermal photos too: a splice that is warmer than the conductor next to it is notable; say so in the note.',
+    '3) Splices on the conductors near this pole (compression or automatic splice sleeves on the span). If a photo is thermal, a splice that is warmer than the conductor next to it is notable; say so in the note.',
     'Give each item a confidence from 0 to 1 and the photo number that shows it best. Be conservative: if unsure, give low confidence rather than guessing high. If nothing is visible for a category, return an empty list.',
     '', 'Photos:', list,
     hints.length ? '\nPast corrections by this utility\'s crew (learn from these):\n' + hints.join('\n') : '',
@@ -159,15 +162,10 @@ function buildPrompt(catalog: string, photos: Photo[], hints: string[]) {
 }
 
 function pickPhotos(all: Photo[], max: number) {
-  const nadir = (p: Photo) => p.gimbal_pitch != null && p.gimbal_pitch <= -75;
-  const vis = all.filter((p) => !p.is_thermal), th = all.filter((p) => p.is_thermal);
-  const ordered = [...vis.filter(nadir), ...vis.filter((p) => !nadir(p)).sort((a, b) => (b.gimbal_pitch ?? -30) - (a.gimbal_pitch ?? -30))];
-  const out: Photo[] = [];
-  const thermalSlots = Math.min(th.length, Math.max(1, Math.floor(max / 3)));
-  for (const p of ordered) { if (out.length >= max - thermalSlots) break; out.push(p); }
-  for (const p of th) { if (out.length >= max) break; out.push(p); }
-  for (const p of ordered) { if (out.length >= max) break; if (!out.includes(p)) out.push(p); }
-  return out;
+  // 0°/180° only (already filtered): one visual per side first, then any extra 0°/180° shots, up to the cap
+  const firstOf = (s: string) => all.find((p) => p.angle_slot === s && !p.is_thermal) ?? all.find((p) => p.angle_slot === s);
+  const head = INVENTORY_SLOTS.map(firstOf).filter((p): p is Photo => !!p);
+  return [...head, ...all.filter((p) => !head.includes(p))].slice(0, Math.max(1, max));
 }
 
 Deno.serve(async (req) => {
@@ -215,9 +213,12 @@ Deno.serve(async (req) => {
   else if (!companyOn) return fail('AI suggestions are not turned on for this utility yet.', 403);
   else provider = (PROVIDERS[cfg.provider] ?? PROVIDERS.mock)(cfg.model);
 
-  const photosAll = await sql<Photo[]>`select id, storage_path, thumb_path, is_thermal, gimbal_pitch, lat, lng, original_name
-    from public.photos where id = any(${pole.photo_ids}::uuid[]) and company_id = ${pole.company_id} order by taken_at nulls last, created_at`;
-  if (!photosAll.length) return fail('This pole has no photos to look at.');
+  // Only the pole's 0° and 180° photos: those are the two views the inventory is built from.
+  const photosAll = await sql<Photo[]>`select id, storage_path, thumb_path, is_thermal, gimbal_pitch, lat, lng, original_name, angle_slot
+    from public.photos where id = any(${pole.photo_ids}::uuid[]) and company_id = ${pole.company_id}
+     and angle_slot = any(${INVENTORY_SLOTS}::text[])
+     order by (angle_slot = '0') desc, is_thermal, taken_at nulls last, created_at`;
+  if (!photosAll.length) return fail('This pole has no photo tagged 0° or 180° yet. Set the angle on its side photos first.');
   const photos = pickPhotos(photosAll, cfg.max_photos_per_pole);
 
   // Budget check + reservation (serialized so two runs can't both squeeze under the cap).

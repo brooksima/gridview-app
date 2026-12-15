@@ -12,6 +12,8 @@ import EditPhoto from './EditPhoto';
 import { groupPoles, pickMain, isNadir, type Pole } from '../lib/poles';
 import InventoryReview from './InventoryReview';
 import { loadInventory, matchInvPole, STATUS_LABEL, type InvItem, type InvPole } from '../lib/inventory';
+import { slotOf, poleChecklist, missingText, INVENTORY_SLOTS, SLOTS, SLOT_LABEL, type Checklist, type Slot } from '../lib/angles';
+import AngleChecklist from './AngleChecklist';
 
 const PAGE = 1000;
 const MAX_ROWS = 20000;
@@ -111,6 +113,17 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const selInv = selPole ? invOf.get(selPole.id) ?? null : null;
   const canEditInv = (pl: Pole | null) => !!pl && !demo && (profile.role === 'owner' || (profile.role === 'pilot' && (!profile.company_id || profile.company_id === pl.company_id)));
   const sel = selPole?.photos.find((p) => p.id === selId) ?? null;
+  // required angles per pole (0/90/180/270/nadir/thermal); the checklist + map badge are for staff (owner, pilots)
+  const angOf = useMemo(() => { const m = new Map<string, Checklist>(); poles.forEach((pl) => m.set(pl.id, poleChecklist(pl.photos))); return m; }, [poles]);
+  const invAllowed = !!selPole && (!!selInv || canEditInv(selPole));
+  const selSlot = sel ? slotOf(sel) : null;
+  const onInvPhoto = !!selSlot && INVENTORY_SLOTS.has(selSlot);
+  const invTarget = selPole ? (selPole.photos.find((p) => slotOf(p) === '0') ?? selPole.photos.find((p) => slotOf(p) === '180') ?? null) : null;
+  const setSlot = async (p: Photo, slot: Slot | null) => {
+    const { data, error } = await db.from('photos').update({ angle_slot: slot, angle_source: 'manual' }).eq('id', p.id).select().single();
+    if (error) throw error;
+    setPhotos((ps) => ps.map((x) => (x.id === p.id ? (data as Photo) : x)));
+  };
 
   // draw markers (one per pole)
   useEffect(() => {
@@ -123,7 +136,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       const m = L.marker([pole.lat, pole.lng], {
         sev, title: `${n} photo${n === 1 ? '' : 's'}`,
         icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 30],
-          html: `<div class="pole" data-pole="${pole.id}" data-n="${n}" data-sev="${sev}"><div class="pin" style="background:${SEV_COLOR[sev]}"></div>${n > 1 ? `<span class="pc">${n}</span>` : ''}${invBadge(invOf.get(pole.id))}</div>` }),
+          html: `<div class="pole" data-pole="${pole.id}" data-n="${n}" data-sev="${sev}"><div class="pin" style="background:${SEV_COLOR[sev]}"></div>${n > 1 ? `<span class="pc">${n}</span>` : ''}${invBadge(invOf.get(pole.id))}${staff ? angBadge(angOf.get(pole.id)) : ''}</div>` }),
       } as L.MarkerOptions);
       m.on('click', () => setSelId((hits.length === pole.photos.length ? pole.main : pickMain(hits)).id));
       return m;
@@ -133,7 +146,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       map.fitBounds(cluster.getBounds(), { padding: [40, 40], maxZoom: 17 });
       fittedRef.current = true;
     }
-  }, [visible, q, fTerr, fCir, fCo, invOf]);
+  }, [visible, q, fTerr, fCir, fCo, invOf, angOf, staff]);
 
   // splice markers (from the inventory); customers only see confirmed ones
   useEffect(() => {
@@ -189,7 +202,10 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     {!loading && !err && photos.length === 0 && <div className="hint">{demo ? 'Demo data is unavailable right now — please try again shortly.' : staff ? 'No photos yet — use Upload to add some.' : 'No inspection photos yet.'}</div>}
     <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
-      inventory={selPole && (selInv || canEditInv(selPole)) ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
+      inventory={invAllowed && onInvPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
+      invHint={invAllowed && !onInvPhoto ? { target: invTarget, onGo: () => invTarget && setSelId(invTarget.id) } : null}
+      angles={staff && selPole ? angOf.get(selPole.id) ?? null : null}
+      onSlot={!demo && sel && canEditPhoto(profile, sel) ? (slot) => setSlot(sel, slot) : null}
       onDeleted={(id) => {
         const rest = selPole?.photos.filter((x) => x.id !== id) ?? [];
         setPhotos((ps) => ps.filter((x) => x.id !== id)); setSelId(rest.length ? pickMain(rest).id : null);
@@ -211,11 +227,17 @@ function invBadge(ip?: InvPole) {
   return ip.status === 'confirmed' ? '<span class="ib ok" title="Inventory confirmed">✓</span>' : '<span class="ib sug" title="Inventory needs review">•</span>';
 }
 
+function angBadge(c?: Checklist) {
+  if (!c || c.complete) return '';
+  return '<span class="ang" title="Missing angles: ' + missingText(c) + '">' + c.done + '/6</span>';
+}
+
 function uniq(v: (string | null)[]) {
   return [...new Set(v.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, invHint, angles, onSlot }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+  invHint: { target: Photo | null; onGo: () => void } | null; angles: Checklist | null; onSlot: ((slot: Slot | null) => Promise<void>) | null;
   onPick: (id: string) => void; onClose: () => void; company: string; pilot: string;
   canEdit: boolean; onEdit: () => void; onDeleted: (id: string) => void;
   inventory: { label: string; status: string; open: () => void } | null }) {
@@ -226,7 +248,13 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
   const [delErr, setDelErr] = useState(''); const [deleting, setDeleting] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const touchX = useRef<number | null>(null);
-  useEffect(() => { setConfirmDel(false); setDelErr(''); }, [photo?.id]);
+  const [slotOpen, setSlotOpen] = useState(false); const [slotBusy, setSlotBusy] = useState(false); const [slotErr, setSlotErr] = useState('');
+  useEffect(() => { setConfirmDel(false); setDelErr(''); setSlotOpen(false); setSlotErr(''); }, [photo?.id]);
+  const saveSlot = async (s: Slot | null) => {
+    if (!onSlot) return;
+    setSlotBusy(true); setSlotErr('');
+    try { await onSlot(s); setSlotOpen(false); } catch (e) { setSlotErr((e as Error).message); } finally { setSlotBusy(false); }
+  };
 
   const sign = (paths: string[]) => {
     const need = [...new Set(paths)].filter((p) => !urlsRef.current[p]);
@@ -272,7 +300,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
           </> : 'Loading photo…'}
         </a>
         {s !== 'none' && <span className="bad" style={{ background: SEV_COLOR[s] }}>{SEV_LABEL[s].toUpperCase()}</span>}
-        <span className="ptag">{isNadir(photo) ? 'Nadir · top-down' : photo.is_thermal ? 'Thermal' : 'Side view'}</span>
+        <span className="ptag" data-slot={slotOf(photo) ?? ''}>{slotText(slotOf(photo))}</span>
         {n > 1 && <>
           <button className="nav l" onClick={() => go(-1)} aria-label="Previous photo">‹</button>
           <button className="nav r" onClick={() => go(1)} aria-label="Next photo">›</button>
@@ -285,11 +313,24 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
             title={(p.issue || (p.severity === 'none' ? 'No issue' : SEV_LABEL[p.severity])) + (isNadir(p) ? ' · nadir' : '')}>
             {u ? <img src={u} alt="" loading="lazy" /> : null}
             {p.severity !== 'none' && <i className="sv" style={{ background: SEV_COLOR[p.severity] }} />}
-            {isNadir(p) ? <em>⬇</em> : p.is_thermal ? <em>IR</em> : null}
+            {slotEm(slotOf(p))}
           </button>); })}
       </div>}
       <h3>{[photo.circuit, photo.territory].filter(Boolean).join(' · ') || 'Untagged location'}</h3>
       <div className="sub">{company}{n > 1 ? ` · Pole with ${n} photos` : ''}</div>
+      {angles && <div className="angbox">
+        <div className="anghd"><b>Angles at this pole</b><span className={angles.complete ? 'okc' : 'warnc'}>{angles.complete ? '✓ All 6' : angles.done + ' of 6'}</span></div>
+        <AngleChecklist check={angles} />
+        {!angles.complete && <p className="angsub warnc">Missing {missingText(angles)}{angles.unknown ? ' · ' + angles.unknown + ' photo' + (angles.unknown > 1 ? 's' : '') + ' with no angle set' : ''}</p>}
+        {onSlot && !slotOpen && <button className="btn s angset" onClick={() => setSlotOpen(true)}>🧭 Set angle for this photo <small>now: {slotText(slotOf(photo))}</small></button>}
+        {onSlot && slotOpen && <div className="angpick" role="group" aria-label="This photo is the">
+          <div className="lbl">This photo is the…</div>
+          <div className="angbtns">{SLOTS.map((s) => <button key={s} className={'tg' + (slotOf(photo) === s ? ' on' : '')} disabled={slotBusy} onClick={() => saveSlot(s)}>{SLOT_LABEL[s]}</button>)}
+            <button className="tg" disabled={slotBusy} onClick={() => saveSlot(null)}>Not sure</button></div>
+          {slotErr && <div className="aerr">{slotErr}</div>}
+          <button className="lnkbtn" onClick={() => setSlotOpen(false)}>Cancel</button>
+        </div>}
+      </div>}
       <div className="issue" style={{ color: s === 'none' ? '#9fd0f0' : SEV_COLOR[s], border: `1px solid ${SEV_COLOR[s]}`, background: SEV_COLOR[s] + '22' }}>
         <span className="dot" style={{ background: SEV_COLOR[s], margin: 0 }} />
         {photo.issue || (s === 'none' ? 'No issue found' : 'Issue')}{s !== 'none' ? ` — ${SEV_LABEL[s]}` : ''}
@@ -309,6 +350,9 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
       </div>
       {inventory && <button className={'invbtn ' + inventory.status} onClick={inventory.open}>
         <span>📋 <b>Pole inventory</b><small>RUS units · wire type · splices</small></span><i>{inventory.label} ›</i></button>}
+      {invHint && <div className="invhint">📋 Pole inventory is on this pole's <b>0°</b> and <b>180°</b> photos.
+        {invHint.target ? <button className="btn s" onClick={invHint.onGo}>Go to the {SLOT_LABEL[slotOf(invHint.target) as Slot]} photo</button>
+          : <span> {onSlot ? 'Set one photo here as 0° or 180° (Set angle above) to use it.' : 'None of the photos here is tagged 0° or 180° yet.'}</span>}</div>}
       {canEdit && !confirmDel && <div className="btns">
         <button className="btn s" onClick={onEdit}>✏️ Edit</button>
         <button className="btn s" style={{ color: '#ff8a8a', borderColor: 'rgba(255,90,90,.5)' }} onClick={() => setConfirmDel(true)}>🗑 Delete photo</button>
@@ -325,4 +369,14 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
         </div></div>}
     </>}
   </div>;
+}
+
+function slotText(s: Slot | null) {
+  if (s === 'nadir') return 'Nadir · top-down';
+  if (s === 'thermal') return 'Thermal';
+  return s ? SLOT_LABEL[s] + ' side' : 'Side view · angle not set';
+}
+function slotEm(s: Slot | null) {
+  if (!s) return null;
+  return <em className={'sl s' + s}>{s === 'nadir' ? '⬇' : s === 'thermal' ? 'IR' : SLOT_LABEL[s]}</em>;
 }

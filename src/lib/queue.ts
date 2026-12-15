@@ -14,6 +14,8 @@ export interface QueuedPhoto {
     company_id: string; territory: string | null; circuit: string | null; issue: string | null;
     severity: string; lat: number | null; lng: number | null; taken_at: string | null;
     gimbal_pitch: number | null; is_thermal: boolean; pilot_id: string;
+    // direction + slot, read from the original file on the device before upload (optional: older queued items lack them)
+    gimbal_yaw?: number | null; flight_yaw?: number | null; angle_slot?: string | null; angle_source?: 'auto' | null;
   };
   addedAt: number;
   attempts: number;
