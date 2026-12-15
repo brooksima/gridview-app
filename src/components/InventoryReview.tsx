@@ -8,9 +8,10 @@ import { isNadir } from '../lib/poles';
 import { slotOf, INVENTORY_SLOTS, SLOT_LABEL } from '../lib/angles';
 import {
   type InvItem, type InvPole, type InvAnchor, WIRE_TYPES, STATUS_LABEL,
-  ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, wireLabel, saveAnchor, deleteAnchor,
+  ensureInvPole, aiSuggest, poleLabel, confLabel, confClass, wireLabel, saveAnchor, deleteAnchor, toCallout,
 } from '../lib/inventory';
-import Callouts, { LabelsToggle, useLabelsPref, type Callout } from './Callouts';
+import { partsFor, type Part } from '../lib/rusComponents';
+import Callouts, { CalloutLegend, LabelsToggle, useLabelsPref, type Callout } from './Callouts';
 import PhotoLightbox from './PhotoLightbox';
 import { loadCatalog, unitLookup, guessBulletin, descOf, type CatUnit } from '../lib/rusCatalog';
 import UnitPicker from './UnitPicker';
@@ -20,11 +21,15 @@ type Props = {
   canEdit: boolean; demo?: boolean; onClose: () => void; onChanged: (pole: InvPole | null, items: InvItem[], anchors?: InvAnchor[]) => void;
 };
 
+type Placing = { itemId: string; anchorId?: string; part?: Part };
+
 export default function InventoryReview({ db, profile, pole, company, inv: inv0, items: items0, anchors: anchors0 = [], canEdit, demo = false, onClose, onChanged }: Props) {
   const [inv, setInv] = useState<InvPole | null>(inv0);
   const [items, setItems] = useState<InvItem[]>(items0);
   const [anchors, setAnchors] = useState<InvAnchor[]>(anchors0);
-  const [place, setPlace] = useState<string | null>(null); // item whose label point is being placed
+  const [place, setPlace] = useState<Placing | null>(null); // label point being placed or moved
+  const [lgPick, setLgPick] = useState<string | null>(null);
+  const [partsOf, setPartsOf] = useState<string | null>(null); // item whose part chooser is open
   const [labels, setLabels] = useLabelsPref();
   const [units, setUnits] = useState<CatUnit[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -61,9 +66,9 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   };
   // Label points: the owner, or the pilot who uploaded that photo, may place or move them.
   const canPoint = (ph: Photo) => canEdit && (profile.role === 'owner' || ph.pilot_id === profile.id);
-  const putPoint = (itemId: string, ph: Photo, x: number, y: number) => run('pt', async () => {
-    const a = await saveAnchor(db, itemId, ph.id, x, y);
-    const na = [...anchors.filter((z) => z.id !== a.id && !(z.item_id === itemId && z.photo_id === ph.id)), a];
+  const putPoint = (pl: Placing, ph: Photo, x: number, y: number) => run('pt', async () => {
+    const a = await saveAnchor(db, { id: pl.anchorId, itemId: pl.itemId, photoId: ph.id, x, y, component: pl.part?.name ?? null, letter: pl.part?.letter ?? null });
+    const na = [...anchors.filter((z) => z.id !== a.id), a];
     setPlace(null); setMsg('Label point saved.'); setAnchors(na); onChanged(inv, items, na);
   });
   const dropPoint = (a: InvAnchor) => run('pt', async () => {
@@ -74,13 +79,15 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
     const byId = new Map(items.map((i) => [i.id, i]));
     return anchors.filter((a) => a.photo_id === ph.id).flatMap((a) => {
       const it = byId.get(a.item_id);
-      if (!it || it.kind !== 'rus_unit' || it.status === 'rejected' || !(canEdit || demo || it.status === 'confirmed')) return [];
-      return [{ id: a.id, x: a.x, y: a.y, code: it.value, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' }];
+      if (!it || it.status === 'rejected' || !(canEdit || demo || it.status === 'confirmed')) return [];
+      return [toCallout(a, it)];
     });
   };
-  const moveOn = (ph: Photo) => (canPoint(ph) ? (id: string, x: number, y: number) => { const a = anchors.find((z) => z.id === id); if (a) putPoint(a.item_id, ph, x, y); } : undefined);
+  const moveOn = (ph: Photo) => (canPoint(ph) ? (id: string, x: number, y: number) => { const a = anchors.find((z) => z.id === id); if (a) putPoint({ itemId: a.item_id, anchorId: a.id }, ph, x, y); } : undefined);
   const placeOn = (ph: Photo) => (place && canPoint(ph) ? (x: number, y: number) => putPoint(place, ph, x, y) : undefined);
-  const activeOn = (ph: Photo) => (place ? anchors.find((a) => a.item_id === place && a.photo_id === ph.id)?.id ?? null : null);
+  const activeOn = (ph: Photo) => (place ? (place.anchorId ? [place.anchorId] : anchors.filter((a) => a.item_id === place.itemId && a.photo_id === ph.id).map((a) => a.id)) : null);
+  const placeName = (pl: Placing | null) => { if (!pl) return ''; const it = items.find((i) => i.id === pl.itemId); const a = pl.anchorId ? anchors.find((z) => z.id === pl.anchorId) : null;
+    const nm = pl.part?.name ?? a?.component ?? null; return (it ? (it.kind === 'rus_unit' ? it.value : it.kind === 'wire' ? 'wire' : 'splice') : '') + (nm ? ' · ' + nm : ''); };
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setErr(''); setMsg('');
     try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
@@ -170,15 +177,27 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
           {it.note && it.kind === 'splice' && <small className="ivnote">{it.note}</small>}
         </div>
       </div>
-      {it.kind === 'rus_unit' && canPoint(cur) && (() => {
-        const a = anchors.find((z) => z.item_id === it.id && z.photo_id === cur.id);
+      {canPoint(cur) && it.status !== 'rejected' && (() => {
+        const mine = anchors.filter((z) => z.item_id === it.id && z.photo_id === cur.id);
         const pb = busy === 'pt';
+        const parts = partsFor(it.value, it.kind);
+        const isMine = place?.itemId === it.id;
         return <div className="ivb sm ivpt">
-          {place === it.id
-            ? <><span className="ivpthint">Tap the part on the {viewLabel(cur)} photo</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
-            : <><button className="chg" disabled={pb} onClick={() => { setPlace(it.id); setLabels(true); }}>📍 {a ? 'Move label point' : 'Point to it on photo'}</button>
-              {a && <button className="chg" disabled={pb} onClick={() => dropPoint(a)}>Remove point</button>}
-              {a && a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</>}
+          {mine.length > 0 && <div className="ivpts">{mine.map((a) => <div className="ivptrow" key={a.id}>
+            <span className="ivptname">📍 {a.component ?? 'Whole unit'}{a.item_letter && <em>{a.item_letter}</em>}{a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</span>
+            {place?.anchorId === a.id
+              ? <><span className="ivpthint">Tap the new spot</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
+              : <><button className="chg" disabled={pb} onClick={() => { setPlace({ itemId: it.id, anchorId: a.id }); setLabels(true); }}>Move</button>
+                <button className="chg" disabled={pb} onClick={() => dropPoint(a)}>Remove</button></>}
+          </div>)}</div>}
+          {isMine && !place?.anchorId
+            ? <><span className="ivpthint">Tap the {place?.part?.name ?? 'part'} on the {viewLabel(cur)} photo</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
+            : partsOf === it.id
+              ? <div className="ivcomp" role="group" aria-label="Which part?">
+                {parts.map((pt) => <button key={pt.name} className="chg" onClick={() => { setPlace({ itemId: it.id, part: pt }); setPartsOf(null); setLabels(true); }}>{pt.name}{pt.letter ? ' (' + pt.letter + ')' : ''}</button>)}
+                {it.kind === 'rus_unit' && <button className="chg" onClick={() => { setPlace({ itemId: it.id }); setPartsOf(null); setLabels(true); }}>Whole unit</button>}
+                <button className="chg" onClick={() => setPartsOf(null)}>Cancel</button></div>
+              : <button className="chg" disabled={pb} onClick={() => (parts.length ? setPartsOf(it.id) : (setPlace({ itemId: it.id }), setLabels(true)))}>📍 {mine.length ? 'Add another point' : 'Point to it on photo'}</button>}
         </div>;
       })()}
       {canEdit && (it.status === 'suggested'
@@ -208,12 +227,13 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
         aria-label={splicePick ? 'Mark splice on this photo' : place ? 'Tap the part' : 'Photo'}>
         <div className="ivprev-in">
           <Preview db={db} p={cur} thumb={thumb(cur)} />
-          {(labels || place) && <Callouts key={cur.id} callouts={calloutsFor(cur)} fit="contain" size="md" onMove={moveOn(cur)} onPlace={placeOn(cur)} active={activeOn(cur)} />}
+          {(labels || place) && <Callouts key={cur.id} callouts={calloutsFor(cur)} fit="contain" size="md" onMove={moveOn(cur)} onPlace={placeOn(cur)} active={place ? activeOn(cur) : lgPick} />}
         </div>
         <span className="ptag">{viewLabel(cur)}</span>
         {calloutsFor(cur).length > 0 && <LabelsToggle on={labels} set={setLabels} count={calloutsFor(cur).length} />}
         <button className="ivzoom" onClick={(e) => { e.stopPropagation(); setBig(cur); }} aria-label="Open photo full screen">⤢</button></div>
-      {place && <p className="ivpickmsg">📍 Tap the <b>{items.find((i) => i.id === place)?.value}</b> part on the photo. Use ⤢ for a bigger photo. <button className="lnkbtn" onClick={() => setPlace(null)}>Cancel</button></p>}
+      {labels && !place && calloutsFor(cur).length > 0 && <CalloutLegend className="ivlegend" callouts={calloutsFor(cur)} active={lgPick} onPick={setLgPick} />}
+      {place && <p className="ivpickmsg">📍 Tap the <b>{placeName(place)}</b> on the photo. Use ⤢ for a bigger photo. <button className="lnkbtn" onClick={() => setPlace(null)}>Cancel</button></p>}
       <div className="strip ivstrip" aria-label="The pole's 0° and 180° photos">
         {invPhotos.map((p) => <button key={p.id} aria-pressed={p.id === cur.id} className={'th' + (p.id === cur.id ? ' on' : '') + (splicePick ? ' pick' : '')} onClick={() => (splicePick ? addSplice(p) : setCur(p))}
           title={viewLabel(p)}>
@@ -271,7 +291,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
       current={picker.itemId ? items.find((i) => i.id === picker.itemId)?.value : undefined} />}
     {big && <BigPhoto db={db} p={big} thumb={thumb(big)} callouts={calloutsFor(big)} onClose={() => setBig(null)}
       onMove={moveOn(big)} onPlace={placeOn(big)} active={activeOn(big)}
-      hint={place && canPoint(big) ? 'Tap the ' + (items.find((i) => i.id === place)?.value ?? '') + ' part' : canPoint(big) && calloutsFor(big).length ? 'Drag a dot to move a label point' : undefined} />}
+      hint={place && canPoint(big) ? 'Tap the ' + placeName(place) : canPoint(big) && calloutsFor(big).length ? 'Drag a dot to move a label point' : undefined} />}
   </div>;
 }
 
@@ -283,7 +303,7 @@ function Preview({ db, p, thumb }: { db: SupabaseClient; p: Photo; thumb?: strin
 }
 
 function BigPhoto({ db, p, thumb, callouts, onClose, onMove, onPlace, active, hint }: { db: SupabaseClient; p: Photo; thumb?: string; callouts: Callout[]; onClose: () => void;
-  onMove?: (id: string, x: number, y: number) => void; onPlace?: (x: number, y: number) => void; active?: string | null; hint?: string }) {
+  onMove?: (id: string, x: number, y: number) => void; onPlace?: (x: number, y: number) => void; active?: string | string[] | null; hint?: string }) {
   const [u, setU] = useState('');
   useEffect(() => { db.storage.from(BUCKET).createSignedUrl(p.storage_path, 3600).then(({ data }) => setU(data?.signedUrl ?? '')); }, [db, p]);
   return <PhotoLightbox url={u || null} thumb={thumb} title={viewLabel(p)} callouts={callouts} onClose={onClose} onMove={onMove} onPlace={onPlace} active={active} hint={hint} />;

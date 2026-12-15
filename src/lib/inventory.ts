@@ -23,6 +23,10 @@ export interface InvItem {
 export interface InvAnchor {
   id: string; item_id: string; photo_id: string; company_id: string; x: number; y: number;
   source: 'ai' | 'human'; status: ItemStatus; created_by: string | null; created_at: string; updated_at: string;
+  /** plain name of the part the leader points to, e.g. "pin insulator" (null = the whole unit) */
+  component: string | null;
+  /** RUS drawing item letter, e.g. "a" */
+  item_letter: string | null;
 }
 export interface RusUnit { code: string; section: string; category: string; section_title: string; description: string; is_guide: boolean }
 
@@ -87,11 +91,14 @@ export async function loadInventory(db: SupabaseClient) {
   return { poles, items, anchors };
 }
 
-/** Place or move a label point (one per item per photo). */
-export async function saveAnchor(db: SupabaseClient, itemId: string, photoId: string, x: number, y: number) {
+/** Place a new label point (an item can have several on one photo, one per component), or move one (pass id). */
+export async function saveAnchor(db: SupabaseClient, a: { id?: string; itemId: string; photoId: string; x: number; y: number; component?: string | null; letter?: string | null }) {
   const c = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
-  const { data, error } = await db.from('inventory_anchors').upsert({ item_id: itemId, photo_id: photoId, x: c(x), y: c(y) }, { onConflict: 'item_id,photo_id' }).select().single();
-  if (error) throw new Error(/row-level security|permission denied|42501/i.test(error.message + error.code)
+  const q = a.id
+    ? db.from('inventory_anchors').update({ x: c(a.x), y: c(a.y) }).eq('id', a.id)
+    : db.from('inventory_anchors').insert({ item_id: a.itemId, photo_id: a.photoId, x: c(a.x), y: c(a.y), component: a.component ?? null, item_letter: a.letter ?? null });
+  const { data, error } = await q.select().single();
+  if (error) throw new Error(/row-level security|permission denied|42501|PGRST116/i.test(error.message + error.code)
     ? 'Only the owner or the pilot who uploaded this photo can place its labels.' : error.message);
   return data as InvAnchor;
 }
@@ -252,3 +259,11 @@ export async function toXlsx(x: Awaited<ReturnType<typeof buildExport>>) {
 }
 
 const viewName = (ph: Photo) => { const s = slotOf(ph); return s === 'nadir' ? 'Top-down' : s === 'thermal' ? 'Thermal' : s ? SLOT_LABEL[s] + ' side' : isNadir(ph) ? 'Top-down' : 'Side view'; };
+
+/** One label on a photo: the unit's code plus the part this point is on (wire and splices included). */
+export function toCallout(a: InvAnchor, it: InvItem) {
+  const kind = it.kind === 'wire' ? 'wire' as const : it.kind === 'splice' ? 'splice' as const : 'rus_unit' as const;
+  const code = kind === 'wire' ? 'Wire' : kind === 'splice' ? 'Splice' : it.value;
+  const component = a.component ?? (kind === 'wire' ? wireLabel(it.value) : kind === 'splice' ? 'splice' : null);
+  return { id: a.id, x: a.x, y: a.y, code, component, letter: a.item_letter, kind, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' };
+}

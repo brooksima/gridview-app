@@ -28,6 +28,10 @@ begin
   out := out || format('uploader_insert=ok forced(company=%s source=%s status=%s) | ', r.company_id = dte, r.source, r.status);
   begin insert into public.inventory_anchors (item_id, photo_id, x, y) values (item, ph90, .5, .5); ok := true; exception when others then ok := false; end;
   out := out || format('point_on_90deg_photo_allowed=%s | ', ok);
+  -- several components of the same unit on the same photo (e.g. three pin insulators)
+  begin insert into public.inventory_anchors (item_id, photo_id, x, y, component, item_letter) values (item, ph0, .3, .2, 'pin insulator', 'a'), (item, ph0, .7, .2, 'pin insulator', 'a'); ok := true; exception when others then ok := false; end;
+  select count(*) into n from public.inventory_anchors where item_id = item and photo_id = ph0;
+  out := out || format('multi_points_same_photo=%s (count=%s) | ', ok, n);
   reset role;
   -- other pilot (did not upload the photo)
   perform set_config('request.jwt.claims', json_build_object('sub', u_pb, 'role', 'authenticated')::text, true); set local role authenticated;

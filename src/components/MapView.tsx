@@ -13,6 +13,7 @@ import { groupPoles, pickMain, isNadir, type Pole } from '../lib/poles';
 import InventoryReview from './InventoryReview';
 import { loadInventory, matchInvPole, STATUS_LABEL, type InvAnchor, type InvItem, type InvPole } from '../lib/inventory';
 import Callouts, { LabelsToggle, useLabelsPref, type Callout } from './Callouts';
+import { toCallout } from '../lib/inventory';
 import PhotoLightbox from './PhotoLightbox';
 import { slotOf, poleChecklist, missingText, INVENTORY_SLOTS, SLOTS, SLOT_LABEL, type Checklist, type Slot } from '../lib/angles';
 import AngleChecklist from './AngleChecklist';
@@ -145,9 +146,9 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     const byId = new Map(inv.items.map((i) => [i.id, i]));
     return inv.anchors.filter((a) => a.photo_id === sel.id).flatMap((a) => {
       const it = byId.get(a.item_id);
-      if (!it || it.kind !== 'rus_unit' || it.status === 'rejected' || a.status === 'rejected') return [];
+      if (!it || it.status === 'rejected' || a.status === 'rejected') return [];
       if (!staff && !demo && it.status !== 'confirmed') return [];
-      return [{ id: a.id, x: a.x, y: a.y, code: it.value, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' }];
+      return [toCallout(a, it)];
     });
   }, [sel, onInvPhoto, inv.items, inv.anchors, staff, demo]);
   const setSlot = async (p: Photo, slot: Slot | null) => {
@@ -349,7 +350,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
           {thumb || full ? <>
             {thumb && <img src={thumb} alt={photo.original_name ?? 'Inspection photo'} />}
             {full && <img key={photo.id} src={full} alt="" aria-hidden className={'hi' + (fullOk === photo.id ? ' on' : '')} onLoad={() => setFullOk(photo.id)} />}
-            {labels && callouts.length > 0 && <Callouts key={photo.id} callouts={callouts} fit="cover" size="sm" inset={n > 1 ? 52 : 8} />}
+            {labels && callouts.length > 0 && <Callouts key={photo.id} callouts={callouts} fit="cover" size="sm" level="short" inset={n > 1 ? 52 : 8} />}
           </> : 'Loading photo…'}
         </div>
         {callouts.length > 0 && <LabelsToggle on={labels} set={setLabels} count={callouts.length} />}

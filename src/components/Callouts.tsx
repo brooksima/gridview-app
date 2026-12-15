@@ -1,7 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-/** One label: an RUS code drawn as a small tag off to the side with a thin leader line to a dot on the part. */
-export interface Callout { id: string; x: number; y: number; code: string; suggested?: boolean }
+/** One label: a leader line from a tag at the side of the photo to a dot on one component, the way RUS
+ *  construction drawings label every part ("a" pin insulator, "g" crossarm, "cu" brace …). */
+export interface Callout {
+  id: string; x: number; y: number;
+  /** RUS unit code, or "Wire" / "Splice" */
+  code: string;
+  /** plain component name, e.g. "pin insulator" */
+  component?: string | null;
+  /** RUS drawing item letter, e.g. "a" */
+  letter?: string | null;
+  kind?: 'rus_unit' | 'wire' | 'splice';
+  suggested?: boolean;
+}
+export type CalloutLevel = 'full' | 'short' | 'num';
+
+/** Stable order + numbers shared by the photo tags and the list: grouped by unit, then top to bottom. */
+export function numberCallouts<T extends Callout>(cs: T[]): (T & { n: number })[] {
+  const rank = (c: Callout) => (c.kind === 'wire' ? 1 : c.kind === 'splice' ? 2 : 0);
+  return [...cs].sort((a, b) => rank(a) - rank(b) || a.code.localeCompare(b.code) || a.y - b.y || a.x - b.x)
+    .map((c, i) => ({ ...c, n: i + 1 }));
+}
+export const fullText = (c: Callout) => c.component ? c.code + ' · ' + c.component + (c.letter ? ' (' + c.letter + ')' : '') : c.code;
+const shortText = (c: Callout) => {
+  if (!c.component) return c.code;
+  if (c.letter) return c.code + ' ' + c.letter;
+  if (c.kind === 'wire' || c.kind === 'splice') return c.code;
+  return c.code + ' ' + c.component.split(/[\s(,-]/)[0];
+};
 
 type Props = {
   callouts: Callout[];
@@ -11,20 +37,25 @@ type Props = {
   size?: 'sm' | 'md' | 'lg';
   /** editors: drag a dot to move it */
   onMove?: (id: string, x: number, y: number) => void;
-  /** editors: tap the photo to place the point for the item being placed */
+  /** editors: tap the photo to place the point being placed */
   onPlace?: (x: number, y: number) => void;
-  /** highlight one label (the item being edited) */
-  active?: string | null;
+  /** highlight these labels (the item being edited, or the row tapped in the list) */
+  active?: string | string[] | null;
   /** keep tags this far from the left/right edges (room for photo arrows) */
   inset?: number;
+  /** most detailed tag text allowed; drops to shorter text / numbers when the labels don't fit */
+  level?: CalloutLevel;
+  /** tells the parent which tag text was used (so it can show the numbered list) */
+  onLevel?: (l: CalloutLevel) => void;
 };
 
 const LABEL_FONT = { sm: 12, md: 14, lg: 16 };
+const ORDER: CalloutLevel[] = ['full', 'short', 'num'];
 
 /** Draws callouts over the img that is its sibling inside a positioned box. Nothing is drawn on top of the parts
  *  themselves: tags sit at the left/right edges of the photo (or in the dark margins around it when there are
- *  margins) and only a 1–2 px line and a small dot reach the hardware. */
-export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, active, inset = 6 }: Props) {
+ *  margins), stacked so they never overlap, and only a 1–2 px line and a small dot reach the hardware. */
+export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, active, inset = 6, level = 'full', onLevel }: Props) {
   const ref = useRef<SVGSVGElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [nat, setNat] = useState({ w: 4, h: 3 });
@@ -48,37 +79,64 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
   const { w: W, h: H } = box;
   const sc = fit === 'cover' ? Math.max(W / nat.w, H / nat.h) : Math.min(W / nat.w, H / nat.h);
   const dw = nat.w * sc, dh = nat.h * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
-  const fs = W < 420 ? Math.min(LABEL_FONT[size], 12) : LABEL_FONT[size];
-  const th = Math.round(fs * 1.75), gap = 4, pad = 6;
+  const marginL = Math.max(0, ox), marginR = Math.max(0, W - (ox + dw));
+  const fs0 = W < 420 ? Math.min(LABEL_FONT[size], 12) : LABEL_FONT[size];
   const edit = !!onMove || !!onPlace;
+  const act = new Set(active == null ? [] : Array.isArray(active) ? active : [active]);
 
-  const pts = (W && H ? callouts : []).map((c) => {
+  const numbered = numberCallouts(callouts);
+  const base = (W && H ? numbered : []).map((c) => {
     const cx = drag?.id === c.id ? drag.x : c.x, cy = drag?.id === c.id ? drag.y : c.y;
-    return { ...c, ax: ox + cx * dw, ay: oy + cy * dh, tw: Math.round(c.code.length * fs * 0.64 + fs * 1.1) };
+    return { ...c, ax: ox + cx * dw, ay: oy + cy * dh };
   }).filter((p) => p.ax >= -2 && p.ax <= W + 2 && p.ay >= -2 && p.ay <= H + 2);
 
   // split left/right by where the part is; keep the two sides roughly balanced
-  const sorted = [...pts].sort((a, b) => a.ax - b.ax);
-  const left: typeof pts = [], right: typeof pts = [];
+  const sorted = [...base].sort((a, b) => a.ax - b.ax);
+  const left: typeof base = [], right: typeof base = [];
   sorted.forEach((p) => (p.ax < W / 2 ? left : right).push(p));
-  while (left.length > right.length + 2) right.unshift(left.pop()!);
-  while (right.length > left.length + 2) left.push(right.shift()!);
+  while (left.length > right.length + 1) right.unshift(left.pop()!);
+  while (right.length > left.length + 1) left.push(right.shift()!);
 
-  type Placed = (typeof pts)[number] & { tx: number; ty: number; side: 'l' | 'r' };
+  // pick the most detailed tag text that fits: every tag stacked on its side within the height, and narrow
+  // enough to stay in the margin or the outer third of the photo
+  const geo = (lv: CalloutLevel) => {
+    const fs = lv === 'num' ? Math.max(11, fs0 - 1) : fs0;
+    const th = Math.round(fs * (lv === 'num' ? 1.6 : 1.7));
+    const gap = lv === 'num' ? 3 : 4;
+    const text = (c: Callout & { n: number }) => (lv === 'full' ? c.n + '  ' + fullText(c) : lv === 'short' ? c.n + ' ' + shortText(c) : String(c.n));
+    const tw = (c: Callout & { n: number }) => Math.max(th, Math.round(text(c).length * fs * 0.6 + fs * 1.1));
+    return { fs, th, gap, text, tw };
+  };
+  const fits = (lv: CalloutLevel) => {
+    const g = geo(lv), pad = 6;
+    const tall = (n: number) => n * g.th + Math.max(0, n - 1) * g.gap + pad * 2 <= H;
+    const room = (m: number) => Math.max(m - 14, W * (lv === 'full' ? 0.3 : 0.24));
+    return tall(left.length) && tall(right.length) && left.every((c) => g.tw(c) <= room(marginL)) && right.every((c) => g.tw(c) <= room(marginR));
+  };
+  const start = ORDER.indexOf(level);
+  const lv: CalloutLevel = ORDER.slice(start).find((l) => l === 'num' || fits(l)) ?? 'num';
+  const lastLv = useRef<CalloutLevel | null>(null);
+  useEffect(() => { if (W && H && lastLv.current !== lv) { lastLv.current = lv; onLevel?.(lv); } });
+  const { fs, th, gap, text, tw } = geo(lv);
+  const pad = 6;
+
+  type P = (typeof base)[number];
+  type Placed = P & { tx: number; ty: number; tw: number; side: 'l' | 'r' };
   const placed: Placed[] = [];
-  const stack = (arr: typeof pts, side: 'l' | 'r') => {
+  const stack = (arr: P[], side: 'l' | 'r') => {
     const a = [...arr].sort((p, q) => p.ay - q.ay);
+    const g = a.length > 1 && a.length * (th + gap) > H - pad * 2 ? Math.max(1, (H - pad * 2 - a.length * th) / (a.length - 1)) : gap;
     const ys: number[] = [];
-    a.forEach((p, i) => { const want = p.ay - th / 2; ys.push(Math.max(want, i ? ys[i - 1] + th + gap : pad)); });
-    for (let i = a.length - 1; i >= 0; i--) { const lim = (i === a.length - 1 ? H - pad : ys[i + 1] - gap) - th; ys[i] = Math.max(pad, Math.min(ys[i], lim)); }
+    a.forEach((p, i) => { const want = p.ay - th / 2; ys.push(Math.max(want, i ? ys[i - 1] + th + g : pad)); });
+    for (let i = a.length - 1; i >= 0; i--) { const lim = (i === a.length - 1 ? H - pad : ys[i + 1] - g) - th; ys[i] = Math.max(pad, Math.min(ys[i], lim)); }
     a.forEach((p, i) => {
-      const marginL = ox, marginR = W - (ox + dw);
+      const w = tw(p);
       // only keep clear of the edge where the photo's ‹ › arrows sit (vertical middle)
       const inn = Math.abs(ys[i] + th / 2 - H / 2) < th / 2 + 28 ? Math.max(pad, inset) : pad;
       const tx = side === 'l'
-        ? (marginL >= p.tw + 14 ? marginL - p.tw - 10 : inn)
-        : (marginR >= p.tw + 14 ? ox + dw + 10 : W - p.tw - inn);
-      placed.push({ ...p, tx, ty: ys[i], side });
+        ? (marginL >= w + 14 ? marginL - w - 10 : inn)
+        : (marginR >= w + 14 ? ox + dw + 10 : W - w - inn);
+      placed.push({ ...p, tx, ty: ys[i], tw: w, side });
     });
   };
   stack(left, 'l'); stack(right, 'r');
@@ -88,19 +146,20 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
     return { x: Math.max(0, Math.min(1, (e.clientX - r.left - ox) / dw)), y: Math.max(0, Math.min(1, (e.clientY - r.top - oy) / dh)) };
   };
 
-  return <svg ref={ref} className={'callouts' + (edit ? ' edit' : '') + (onPlace ? ' placing' : '')} width="100%" height="100%"
+  return <svg ref={ref} className={'callouts lv-' + lv + (edit ? ' edit' : '') + (onPlace ? ' placing' : '')} width="100%" height="100%"
     onClick={onPlace ? (e) => { e.stopPropagation(); const n = toNorm(e); onPlace(n.x, n.y); } : undefined}
-    role={onPlace ? 'button' : 'img'} aria-label={onPlace ? 'Tap the part on the photo' : 'RUS unit labels: ' + callouts.map((c) => c.code).join(', ')}>
+    role={onPlace ? 'button' : 'img'} aria-label={onPlace ? 'Tap the part on the photo' : 'RUS labels: ' + numbered.map(fullText).join(', ')}>
     {placed.map((p) => {
       const lx = p.side === 'l' ? p.tx + p.tw : p.tx, ly = p.ty + th / 2;
-      const on = active === p.id || drag?.id === p.id;
-      return <g key={p.id} className={'co' + (p.suggested ? ' sug' : '') + (on ? ' on' : '')}>
+      const on = act.has(p.id) || drag?.id === p.id;
+      return <g key={p.id} className={'co k-' + (p.kind ?? 'rus_unit') + (p.suggested ? ' sug' : '') + (on ? ' on' : '')}>
+        <title>{fullText(p)}</title>
         <line className="co-halo" x1={lx} y1={ly} x2={p.ax} y2={p.ay} />
         <line className="co-line" x1={lx} y1={ly} x2={p.ax} y2={p.ay} />
         <rect className="co-tag" x={p.tx} y={p.ty} width={p.tw} height={th} rx={th / 2.6} />
-        <text className="co-txt" x={p.tx + p.tw / 2} y={ly} fontSize={fs} textAnchor="middle" dominantBaseline="central">{p.code}</text>
-        <circle className="co-dot" cx={p.ax} cy={p.ay} r={edit ? 6 : 3.6} />
-        {onMove && <circle className="co-grab" cx={p.ax} cy={p.ay} r={28}
+        <text className="co-txt" x={p.tx + p.tw / 2} y={ly} fontSize={fs} textAnchor="middle" dominantBaseline="central">{text(p)}</text>
+        <circle className="co-dot" cx={p.ax} cy={p.ay} r={edit ? 6 : 3.4} />
+        {onMove && <circle className="co-grab" cx={p.ax} cy={p.ay} r={24}
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); (e.target as Element).setPointerCapture(e.pointerId); setDrag({ id: p.id, ...toNorm(e) }); }}
           onPointerMove={(e) => { if (drag?.id === p.id) setDrag({ id: p.id, ...toNorm(e) }); }}
@@ -109,6 +168,24 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
       </g>;
     })}
   </svg>;
+}
+
+/** The numbered parts list that goes with the photo, like the material table on an RUS drawing. */
+export function CalloutLegend({ callouts, active, onPick, className = '' }: { callouts: Callout[]; active?: string | null; onPick?: (id: string | null) => void; className?: string }) {
+  const rows = numberCallouts(callouts);
+  if (!rows.length) return null;
+  const groups: { code: string; rows: typeof rows }[] = [];
+  rows.forEach((r) => { const g = groups[groups.length - 1]; if (g && g.code === r.code) g.rows.push(r); else groups.push({ code: r.code, rows: [r] }); });
+  return <div className={'colegend ' + className} aria-label="Labeled parts">
+    {groups.map((g) => <div className="clg" key={g.code}>
+      <b className="clg-h">{g.code}</b>
+      {g.rows.map((r) => <button type="button" key={r.id} className={'clr' + (active === r.id ? ' on' : '') + (r.suggested ? ' sug' : '')}
+        onClick={(e) => { e.stopPropagation(); onPick?.(active === r.id ? null : r.id); }}>
+        <i>{r.n}</i><span>{r.component || (r.kind === 'wire' ? 'Wire' : r.kind === 'splice' ? 'Splice' : 'Whole unit')}</span>{r.letter && <em>{r.letter}</em>}
+      </button>)}
+    </div>)}
+    <p className="clg-note">Letters are the item letters used on RUS construction drawings.</p>
+  </div>;
 }
 
 const KEY = 'gv.labels';
