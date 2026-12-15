@@ -42,7 +42,7 @@ const tagText = (c: Callout, lv: CalloutLevel, first: boolean) => {
   const nm = partName(c);
   if (lv === 'full') return head + (c.letter ? c.letter + ' · ' : '') + nm;
   const brief = c.letter ?? nm.split(/[\s(,-]/)[0];
-  return lv === 'short' ? head + brief : brief;
+  return head + brief;
 };
 
 type Props = {

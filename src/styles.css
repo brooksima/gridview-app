@@ -584,3 +584,7 @@ html.sun .clr .clc{color:#07121e}
 .colegend .clg{flex:1 1 100%}
 @media (min-width:700px){ .ivlegend .clg,.plb-legend:not(.side) .clg{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:2px 12px} }
 @media (min-width:880px) and (orientation:landscape){ .plb-legend .clg{display:flex} }
+
+.clr i{min-width:24px;width:auto;padding:0 6px;border-radius:12px;white-space:nowrap}
+.clr{width:100%}.clr span{flex:1;min-width:0}.clr em{flex:none}
+@media (min-width:880px) and (orientation:landscape){ .plb-legend{width:330px} }
