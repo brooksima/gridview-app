@@ -158,7 +158,7 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
           style={{ backgroundImage: i.thumbUrl ? 'url(' + i.thumbUrl + ')' : undefined }} />)}
       </div>
     </>}
-    {msg && <div className="okmsg">{msg}</div>}
+    {msg && !(msg.startsWith('No signal') && (q?.online || !queue.length)) && <div className="okmsg">{msg}</div>}
     <div style={{ height: 110 }} />
     {items.length > 0 && <button className="big" onClick={start}>{'Upload ' + items.length + ' photo' + (items.length > 1 ? 's' : '')}</button>}
   </div></div>;
