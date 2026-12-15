@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { supabase } from '../lib/supabase';
 import type { Company, Photo, Severity } from '../lib/types';
-import { ISSUE_PRESETS, SEV_COLOR } from '../lib/types';
+import { ISSUE_PRESETS, SEV_COLOR, DEMO_COMPANY_ID } from '../lib/types';
 import { useTagValues } from '../lib/tags';
 
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -17,6 +17,9 @@ export default function EditPhoto({ photo, companies, onClose, onSaved }: { phot
   const [lat, setLat] = useState(photo.lat?.toFixed(6) ?? '');
   const [lng, setLng] = useState(photo.lng?.toFixed(6) ?? '');
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
+  const [pub, setPub] = useState(Boolean(photo.public_demo));
+  useEffect(() => { supabase.rpc('is_owner').then(({ data }) => setIsOwner(data === true)); }, []);
   const tags = useTagValues(company);
   const mapEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -61,6 +64,7 @@ export default function EditPhoto({ photo, companies, onClose, onSaved }: { phot
     const { data, error } = await supabase.from('photos').update({
       company_id: company, territory: territory.trim() || null, circuit: circuit.trim() || null,
       issue: issue.trim() || null, severity, lat: la, lng: ln,
+      ...(isOwner ? { public_demo: company === DEMO_COMPANY_ID && pub } : {}),
     }).eq('id', photo.id).select().single();
     setBusy(false);
     if (error) return setErr(error.message);
@@ -97,6 +101,8 @@ export default function EditPhoto({ photo, companies, onClose, onSaved }: { phot
         <div className="fld"><label htmlFor="eLat">Latitude</label><input id="eLat" inputMode="decimal" value={lat} onChange={(e) => typed(e.target.value, lng)} placeholder="41.77120" /></div>
         <div className="fld"><label htmlFor="eLng">Longitude</label><input id="eLng" inputMode="decimal" value={lng} onChange={(e) => typed(lat, e.target.value)} placeholder="-83.60010" /></div>
       </div>
+      {isOwner && company === DEMO_COMPANY_ID && <label className="setrow chk"><span><b>Show in public live demo</b><small>Anyone can see it at /demo. Wood distribution poles only, no customer photos.</small></span>
+        <input type="checkbox" checked={pub} onChange={(e) => setPub(e.target.checked)} /></label>}
       {err && <div className="aerr">{err}</div>}
       <button className="ab gold" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
       <button className="ab line" onClick={onClose}>Cancel</button>

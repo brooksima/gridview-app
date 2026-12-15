@@ -10,9 +10,11 @@ export default function AuthScreens() {
   const initialSent = sessionStorage.getItem(SENT_KEY) ?? '';
   const [scr, setScr] = useState<Scr>(initialSent ? 'sent' : 'welcome');
   const [sentTo, setSentTo] = useState(initialSent);
+  const deleted = new URLSearchParams(window.location.search).has('deleted');
   return <div className="auth on">
     {scr === 'welcome' && <div className="ascr on">
       <a className="webback" href={WEBSITE_URL}>‹ Back to website</a>
+      {deleted && <div className="okmsg" role="status">Your GridView account was deleted.</div>}
       <a className="wlogo" href={WEBSITE_URL} title="GridView UAS Services website" style={{ display: 'block' }}><img src={LOGO} alt="GridView UAS Services LLC" /></a>
       <div className="wtag">See it before it fails.</div>
       <div className="wsub">Drone inspections for electric distribution · Temperance, MI</div>
@@ -22,7 +24,8 @@ export default function AuthScreens() {
       <div className="asmall" style={{ marginTop: 14, fontSize: 13.5, color: 'var(--txt)' }}>
         New to GridView? <a href="#" className="lnk" onClick={(e) => { e.preventDefault(); setScr('signup'); }}>Request access / Sign up</a></div>
       <div className="asmall" style={{ marginTop: 18 }}><a className="lnk" href={WEBSITE_URL}>🌐 {WEBSITE_LABEL}</a></div>
-      <div className="asmall">Customers are utilities — e.g. DTE, Consumers Energy, Toledo Edison and electric co-ops.</div>
+      <div className="asmall">Customers are utilities, like DTE, Consumers Energy, Toledo Edison and electric co-ops.</div>
+      <LegalLinks />
     </div>}
     {(scr === 'pilot' || scr === 'customer') && <SignIn kind={scr} back={() => setScr('welcome')} forgot={() => setScr('forgot')} signup={() => setScr('signup')} />}
     {scr === 'forgot' && <Forgot back={() => setScr('welcome')} />}
@@ -121,6 +124,12 @@ function SignUp({ back, done }: { back: () => void; done: (email: string) => voi
     <div className="fld"><label htmlFor="sPw">Password <i>*</i></label><input id="sPw" type="password" required minLength={8} value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Create a password (8+ characters)" autoComplete="new-password" /></div>
     {err && <div className="aerr">{err}</div>}
     <button className="ab gold" disabled={busy}>{busy ? 'Sending…' : 'Request access'}</button>
-    <div className="fine">Your request goes to GridView (matt@gridviewuasservices.com) for approval.</div>
+    <div className="fine">Your request goes to GridView (matt@gridviewuasservices.com) for approval. By requesting access you agree to the <a className="lnk" href={BASE + 'terms/'}>Terms of use</a> and <a className="lnk" href={BASE + 'privacy/'}>Privacy policy</a>.</div>
   </form>;
+}
+
+export function LegalLinks() {
+  return <nav className="legal" aria-label="Legal">
+    <a href={BASE + 'privacy/'}>Privacy</a><span aria-hidden>·</span><a href={BASE + 'terms/'}>Terms</a><span aria-hidden>·</span><a href={BASE + 'support/'}>Support</a>
+  </nav>;
 }

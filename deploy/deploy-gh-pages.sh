@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export BASE_PATH="${BASE_PATH:-/}"
 export VITE_WEBSITE_URL="${VITE_WEBSITE_URL:-https://gridviewuasservices.com}"
+# Public half of the web-push (VAPID) key pair; the private half lives only in the database (private.push_config).
+export VITE_VAPID_PUBLIC_KEY="${VITE_VAPID_PUBLIC_KEY:-BAwYl6RCV2bkjAodHHXJuLBVJa1JB_ryrLz5TGql5d0ZKCl-UP7ajDvEwM2c_qRcwwgQEY-x3uo5OcJSwuE1eUo}"
 CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-app.gridviewuasservices.com}"
 npm run build
 cp dist/index.html dist/404.html && mkdir -p dist/demo && cp dist/index.html dist/demo/index.html && touch dist/.nojekyll

@@ -12,12 +12,15 @@ const VIEWER: Profile = {
   company_id: null, reviewed_at: null, created_at: new Date(0).toISOString(),
 };
 const INTRO_KEY = 'gv_demo_intro_seen';
+import { getSun, setSun } from '../lib/prefs';
+import { LegalLinks } from './AuthScreens';
 
 /** Public, no-login demo: anonymous client, Demo-company data only (enforced by RLS). */
 export default function DemoView() {
   const db = demoClient();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [intro, setIntro] = useState(() => !sessionStorage.getItem(INTRO_KEY));
+  const [sun, setSunS] = useState(getSun());
 
   useEffect(() => {
     document.title = 'GridView Live Demo · Pole inspection map';
@@ -32,7 +35,8 @@ export default function DemoView() {
       <div className="hrow">
         <a className="logo" href={WEBSITE_URL} title="GridView UAS Services website"><img src={LOGO} alt="GridView UAS Services LLC" /></a>
         <div className="tag">SEE IT BEFORE<br />IT FAILS.</div>
-        <a className="dlogin" href={BASE}>Customer Login</a>
+        <button className="sunbtn" aria-pressed={sun} aria-label="Bright sun mode" title="Bright sun mode" onClick={() => { setSun(!sun); setSunS(!sun); }}>☀️</button>
+        <a className="dlogin" href={BASE}>Sign in</a>
       </div>
       <div className="dbanner" role="status"><span className="livedot" />Live Demo: sample data<span className="dro">Read-only</span></div>
     </header>
@@ -45,6 +49,7 @@ export default function DemoView() {
           {(['high', 'medium', 'low', 'none'] as const).map((k) => <span key={k}><i style={{ background: SEV_COLOR[k] }} />{k === 'none' ? 'No issue' : k[0].toUpperCase() + k.slice(1)}</span>)}
         </div>
         <button className="btn p" onClick={closeIntro}>Explore the map</button>
+        <LegalLinks />
       </div>}
     </div>
   </div>;

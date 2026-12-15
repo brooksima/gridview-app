@@ -42,7 +42,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       }
       if (cancel) return;
       setPhotos(all); setLoading(false);
-      const ids = [...new Set(all.map((p) => p.pilot_id))];
+      const ids = [...new Set(all.map((p) => p.pilot_id).filter((x): x is string => Boolean(x)))];
       if (ids.length && !demo) {
         const { data } = await db.rpc('pilot_names', { ids });
         if (!cancel && data) setPilots(Object.fromEntries((data as { id: string; full_name: string }[]).map((r) => [r.id, r.full_name])));
@@ -162,7 +162,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       <div><b>{st.noGps}</b><small>No GPS</small></div>
     </div>
     {!loading && !err && photos.length === 0 && <div className="hint">{demo ? 'Demo data is unavailable right now — please try again shortly.' : staff ? 'No photos yet — use Upload to add some.' : 'No inspection photos yet.'}</div>}
-    <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? pilots[sel.pilot_id] ?? '—' : ''}
+    <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
       onDeleted={(id) => {
         const rest = selPole?.photos.filter((x) => x.id !== id) ?? [];

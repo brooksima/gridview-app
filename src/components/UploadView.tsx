@@ -1,163 +1,165 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
 import type { Company, Profile, Severity } from '../lib/types';
 import { ISSUE_PRESETS, SEV_COLOR } from '../lib/types';
 import { makeThumb, readMeta, fmtTime } from '../lib/media';
-import { uploadResumable, uploadSmall } from '../lib/upload';
 import { useTagValues } from '../lib/tags';
+import { currentPosition } from '../lib/geo';
+import { enqueue, subscribe, remove, clearDone, run, type QueueState } from '../lib/queue';
 
 interface Item {
   key: string; file: File; thumb: Blob | null; thumbUrl: string | null;
   lat: number | null; lng: number | null; takenAt: Date | null; pitch: number | null; thermal: boolean;
-  progress: number; photoId?: string; state: 'ready' | 'uploading' | 'done' | 'error'; error?: string;
+  fromPhone: boolean; gpsSource: 'photo' | 'phone' | 'none';
 }
-const CONCURRENCY = 2;
+
+const fmtMB = (b: number) => (b / 1048576).toFixed(b > 104857600 ? 0 : 1) + ' MB';
 
 export default function UploadView({ profile, companies, onUploaded, onFixBatch }: { profile: Profile; companies: Company[]; onUploaded: () => void; onFixBatch: (ids: string[]) => void }) {
-  const [company, setCompany] = useState('');
+  // a pilot tied to one company (e.g. the App Review demo login) can only upload to that company
+  const allowed = profile.role === 'pilot' && profile.company_id ? companies.filter((c) => c.id === profile.company_id) : companies;
+  const [company, setCompany] = useState(allowed.length === 1 ? allowed[0].id : '');
   const [territory, setTerritory] = useState(''); const [circuit, setCircuit] = useState('');
   const [issue, setIssue] = useState(''); const [severity, setSeverity] = useState<Severity>('none');
   const [items, setItems] = useState<Item[]>([]);
   const [reading, setReading] = useState(0);
-  const [busy, setBusy] = useState(false); const [coErr, setCoErr] = useState(false);
+  const [coErr, setCoErr] = useState(false);
   const [msg, setMsg] = useState('');
+  const [q, setQ] = useState<QueueState | null>(null);
   const tagVals = useTagValues(company);
   const fileRef = useRef<HTMLInputElement>(null);
+  const camRef = useRef<HTMLInputElement>(null);
   const itemsRef = useRef(items); itemsRef.current = items;
+  const lastDone = useRef(0);
 
-
-  // warn before closing the tab mid-upload
-  useEffect(() => {
-    if (!busy) return;
-    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
-  }, [busy]);
-
+  useEffect(() => { if (!company && allowed.length === 1) setCompany(allowed[0].id); }, [allowed, company]);
+  useEffect(() => subscribe(setQ), []);
   useEffect(() => () => itemsRef.current.forEach((i) => i.thumbUrl && URL.revokeObjectURL(i.thumbUrl)), []);
+  // refresh the map when uploads finish
+  useEffect(() => {
+    if (!q) return;
+    if (q.doneIds.length > lastDone.current && !q.running) { lastDone.current = q.doneIds.length; onUploaded(); }
+  }, [q, onUploaded]);
 
-  const addFiles = async (files: FileList | null) => {
+  const addFiles = async (files: FileList | null, fromPhone = false) => {
     if (!files?.length) return;
     const list = Array.from(files);
     setReading((r) => r + list.length); setMsg('');
+    // photos taken with the phone camera: tag them with where the phone is right now
+    const here = fromPhone ? await currentPosition() : null;
     for (const file of list) {
       const [meta, thumb] = await Promise.all([readMeta(file), makeThumb(file)]);
+      let lat = meta.lat, lng = meta.lng, gpsSource: Item['gpsSource'] = lat != null ? 'photo' : 'none';
+      if (lat == null && here) { lat = here.lat; lng = here.lng; gpsSource = 'phone'; }
       const it: Item = { key: crypto.randomUUID(), file, thumb, thumbUrl: thumb ? URL.createObjectURL(thumb) : null,
-        lat: meta.lat, lng: meta.lng, takenAt: meta.takenAt, pitch: meta.pitch, thermal: meta.thermal, progress: 0, state: 'ready' };
+        lat, lng, takenAt: meta.takenAt ?? (fromPhone ? new Date() : null), pitch: meta.pitch, thermal: meta.thermal, fromPhone, gpsSource };
       setItems((prev) => [...prev, it]); setReading((r) => r - 1);
     }
   };
 
-  const patch = (key: string, p: Partial<Item>) => setItems((prev) => prev.map((i) => (i.key === key ? { ...i, ...p } : i)));
-
-  const uploadOne = async (it: Item) => {
-    patch(it.key, { state: 'uploading', progress: 0, error: undefined });
-    const id = crypto.randomUUID();
-    const ext = (it.file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-    const path = `${company}/${id}.${ext}`;
-    const thumbPath = it.thumb ? `${company}/thumbs/${id}.jpg` : null;
-    try {
-      await uploadResumable(path, it.file, it.file.type || 'image/jpeg', (f) => patch(it.key, { progress: f * 0.95 }));
-      if (it.thumb && thumbPath) await uploadSmall(thumbPath, it.thumb, 'image/jpeg');
-      const { error } = await supabase.from('photos').insert({
-        id, company_id: company, territory: territory.trim() || null, circuit: circuit.trim() || null,
-        issue: issue.trim() || null, severity, storage_path: path, thumb_path: thumbPath, original_name: it.file.name,
-        lat: it.lat, lng: it.lng, taken_at: it.takenAt?.toISOString() ?? null, pilot_id: profile.id,
-        gimbal_pitch: it.pitch, is_thermal: it.thermal,
-      });
-      if (error) throw error;
-      patch(it.key, { state: 'done', progress: 1, photoId: id });
-    } catch (e) {
-      patch(it.key, { state: 'error', error: (e as Error).message });
-    }
-  };
-
   const start = async () => {
-    if (!company) { setCoErr(true); return; }
-    const queue = itemsRef.current.filter((i) => i.state === 'ready' || i.state === 'error');
-    if (!queue.length) return;
-    setBusy(true); setMsg('');
-    let lock: WakeLockSentinel | null = null;
-    try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not supported */ }
-    let idx = 0;
-    await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-      while (idx < queue.length) await uploadOne(queue[idx++]);
-    }));
-    lock?.release().catch(() => {});
-    setBusy(false);
-    const failed = itemsRef.current.filter((i) => i.state === 'error').length;
-    setMsg(failed ? `${failed} photo(s) failed — tap Upload to retry.` : 'All photos uploaded.');
-    onUploaded();
+    if (!company) { setCoErr(true); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (!items.length) return;
+    clearDone(); lastDone.current = 0;
+    await enqueue(items.map((it) => ({
+      id: crypto.randomUUID(), file: it.file, name: it.file.name || 'photo.jpg', type: it.file.type || 'image/jpeg', thumb: it.thumb,
+      row: { company_id: company, territory: territory.trim() || null, circuit: circuit.trim() || null, issue: issue.trim() || null,
+        severity, lat: it.lat, lng: it.lng, taken_at: it.takenAt?.toISOString() ?? null, gimbal_pitch: it.pitch, is_thermal: it.thermal, pilot_id: profile.id },
+      addedAt: Date.now(), attempts: 0,
+    })));
+    items.forEach((i) => i.thumbUrl && URL.revokeObjectURL(i.thumbUrl));
+    setItems([]);
+    setMsg(navigator.onLine ? '' : 'No signal right now. Your photos are saved on this device and will upload automatically when you are back online.');
   };
 
-  const stats = useMemo(() => {
-    const total = items.length, done = items.filter((i) => i.state === 'done').length;
-    const noGps = items.filter((i) => i.lat == null).length;
-    const bytes = items.reduce((s, i) => s + i.file.size, 0);
-    const sent = items.reduce((s, i) => s + i.file.size * i.progress, 0);
-    return { total, done, noGps, pct: bytes ? Math.round((sent / bytes) * 100) : 0 };
-  }, [items]);
+  const stats = useMemo(() => ({
+    total: items.length,
+    noGps: items.filter((i) => i.lat == null).length,
+    phoneGps: items.filter((i) => i.gpsSource === 'phone').length,
+  }), [items]);
+
+  const queue = q?.items ?? [];
+  const qBytes = queue.reduce((s, i) => s + i.size, 0);
+  const qSent = queue.reduce((s, i) => s + i.size * i.progress, 0);
+  const qPct = qBytes ? Math.round((qSent / qBytes) * 100) : 0;
+  const done = q?.doneIds ?? [];
 
   const clear = () => { items.forEach((i) => i.thumbUrl && URL.revokeObjectURL(i.thumbUrl)); setItems([]); setMsg(''); };
-  const pending = items.filter((i) => i.state === 'ready' || i.state === 'error').length;
 
   return <div className="page on"><div className="inner">
-    <div className="lbl">New upload · Tag these photos</div>
+    <div className="capbar">
+      <button className="capbtn" onClick={() => camRef.current?.click()} aria-label="Take a photo with the camera">
+        <span className="ci" aria-hidden>📷</span><b>Take photo</b><small>Tags it with your location</small></button>
+      <button className="capbtn alt" onClick={() => fileRef.current?.click()} aria-label="Add drone photos from this device">
+        <span className="ci" aria-hidden>🖼️</span><b>Add photos</b><small>Drone photos or gallery</small></button>
+    </div>
+    <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files, true); e.target.value = ''; }} />
+    <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+
+    {queue.length > 0 && <div className={'card qcard' + (q?.online ? '' : ' off')} role="status">
+      <div className="pct"><b>{q?.online ? (q.running ? 'Uploading ' + qPct + '%' : 'Waiting to upload') : 'Waiting for signal'}</b>
+        <span>{queue.length} photo{queue.length > 1 ? 's' : ''} · {fmtMB(qBytes)}</span></div>
+      <div className="bar"><i style={{ width: qPct + '%' }} /></div>
+      <div className="row"><span>{q?.online
+        ? 'Saved on this phone until each photo is safely uploaded. You can keep working.'
+        : 'No signal. Photos are saved on this phone and will send automatically when you are back in range.'}</span></div>
+      {q?.online && !q.running && <button className="ab line" onClick={() => run()}>Retry now</button>}
+      <details className="qlist"><summary>Show queue</summary>
+        {queue.map((i) => <div key={i.id} className="qrow"><span className="qn">{i.name}</span>
+          <span className="qs">{i.uploading ? Math.round(i.progress * 100) + '%' : i.error ? i.error : 'waiting'}</span>
+          {!i.uploading && <button className="qx" onClick={() => { if (confirm('Remove this photo from the upload queue? It has not been uploaded.')) remove(i.id); }} aria-label={'Remove ' + i.name}>✕</button>}</div>)}
+      </details>
+    </div>}
+    {queue.length === 0 && done.length > 0 && <div className="okmsg">{done.length} photo{done.length > 1 ? 's' : ''} uploaded.
+      <button className="ab line" onClick={() => onFixBatch(done)}>Fix tags for this batch ({done.length})</button></div>}
+
+    <div className="lbl">Tag these photos</div>
     <div className={'fld' + (coErr && !company ? ' err' : '')}>
       <label htmlFor="uCo">Power company <i>*</i></label>
-      <select id="uCo" required value={company} onChange={(e) => { setCompany(e.target.value); setCoErr(false); }} disabled={busy}>
-        <option value="" disabled>Select power company</option>
-        {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      <select id="uCo" required value={company} onChange={(e) => { setCompany(e.target.value); setCoErr(false); }} disabled={allowed.length === 1}>
+        {allowed.length !== 1 && <option value="" disabled>Select power company</option>}
+        {allowed.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
       <div className="emsg">Choose the power company before uploading.</div>
     </div>
     <div className="two">
       <div className="fld"><label htmlFor="uTerr">Territory <small>(optional)</small></label>
-        <input id="uTerr" list="terrList" value={territory} onChange={(e) => setTerritory(e.target.value)} placeholder="e.g. Bedford Twp" autoComplete="off" disabled={busy} />
+        <input id="uTerr" list="terrList" value={territory} onChange={(e) => setTerritory(e.target.value)} placeholder="e.g. Bedford Twp" autoComplete="off" />
         <datalist id="terrList">{tagVals.territory.map((v) => <option key={v} value={v} />)}</datalist></div>
       <div className="fld"><label htmlFor="uCir">Circuit <small>(optional)</small></label>
-        <input id="uCir" list="cirList" value={circuit} onChange={(e) => setCircuit(e.target.value)} placeholder="e.g. Cir. 12" autoComplete="off" disabled={busy} />
+        <input id="uCir" list="cirList" value={circuit} onChange={(e) => setCircuit(e.target.value)} placeholder="e.g. Cir. 12" autoComplete="off" />
         <datalist id="cirList">{tagVals.circuit.map((v) => <option key={v} value={v} />)}</datalist></div>
     </div>
     <div className="lbl">Issue tag (optional, applies to this batch)</div>
     <div className="tags">
-      <button className={'tg' + (!issue ? ' on' : '')} onClick={() => { setIssue(''); setSeverity('none'); }} disabled={busy}>None</button>
-      {ISSUE_PRESETS.map((p) => <button key={p.issue} className={'tg' + (issue === p.issue ? ' on' : '')} disabled={busy}
+      <button className={'tg' + (!issue ? ' on' : '')} onClick={() => { setIssue(''); setSeverity('none'); }}>None</button>
+      {ISSUE_PRESETS.map((p) => <button key={p.issue} className={'tg' + (issue === p.issue ? ' on' : '')}
         onClick={() => { setIssue(p.issue); setSeverity(p.severity); }}>{p.issue}</button>)}
     </div>
     <div className="two">
-      <div className="fld"><label>Issue <small>(free text)</small></label><input value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe issue" disabled={busy} /></div>
-      <div className="fld"><label>Severity</label>
-        <select value={severity} onChange={(e) => setSeverity(e.target.value as Severity)} disabled={busy} style={{ color: severity === 'none' ? undefined : SEV_COLOR[severity] }}>
+      <div className="fld"><label htmlFor="uIss">Issue <small>(free text)</small></label><input id="uIss" value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe issue" /></div>
+      <div className="fld"><label htmlFor="uSev">Severity</label>
+        <select id="uSev" value={severity} onChange={(e) => setSeverity(e.target.value as Severity)} style={{ color: severity === 'none' ? undefined : SEV_COLOR[severity] }}>
           <option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
         </select></div>
     </div>
 
-    <div className="lbl">Photos {items.length > 0 && !busy && <a onClick={clear}>Clear</a>}</div>
-    <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-    <button className="ab line" style={{ marginTop: 0 }} onClick={() => fileRef.current?.click()} disabled={busy}>+ Add photos</button>
+    <div className="lbl">Photos to upload {items.length > 0 && <a role="button" tabIndex={0} onClick={clear}>Clear</a>}</div>
+    {items.length === 0 && reading === 0 && <p className="sub">Take a photo or add drone photos above. Each one is placed on the map using its GPS.</p>}
     {reading > 0 && <p className="sub" style={{ marginTop: 8 }}>Reading GPS from {reading} photo(s)…</p>}
     {items.length > 0 && <>
-      <div className="cnt"><span>{stats.total}</span> photos{stats.done ? ` · ${stats.done} uploaded` : ''}</div>
+      <div className="cnt"><span>{stats.total}</span> photo{stats.total > 1 ? 's' : ''} ready</div>
+      {stats.phoneGps > 0 && <div className="card note" style={{ marginBottom: 8 }}><span className="i">📍</span>
+        <div><b>{stats.phoneGps} photo(s) tagged with your phone's location</b> because the picture itself had no GPS.</div></div>}
       {stats.noGps > 0 && <div className="card note w" style={{ marginBottom: 8 }}><span className="i">⚠️</span>
-        <div><b>{stats.noGps} photo(s) have no GPS</b> — they'll upload but won't appear on the map. Check the drone's location setting.</div></div>}
+        <div><b>{stats.noGps} photo(s) have no GPS</b>. They'll upload but won't appear on the map. Turn on location for the drone or allow location for GridView.</div></div>}
       <div className="grid">
-        {items.map((i) => <div key={i.key} title={`${i.file.name}\n${i.takenAt ? fmtTime(i.takenAt.toISOString()) : 'No timestamp'}${i.error ? '\n' + i.error : ''}`}
-          className={'th' + (i.lat == null ? ' ng' : '') + (i.state === 'done' ? ' ok' : '') + (i.state === 'error' ? ' err' : '')}
-          style={{ backgroundImage: i.thumbUrl ? `url(${i.thumbUrl})` : undefined }}>
-          {i.state === 'uploading' && <span className="tp" style={{ width: `${i.progress * 100}%` }} />}
-        </div>)}
+        {items.map((i) => <div key={i.key} title={i.file.name + '\n' + (i.takenAt ? fmtTime(i.takenAt.toISOString()) : 'No timestamp')}
+          className={'th' + (i.lat == null ? ' ng' : '')}
+          style={{ backgroundImage: i.thumbUrl ? 'url(' + i.thumbUrl + ')' : undefined }} />)}
       </div>
-      {(busy || stats.done > 0) && <div className="card" style={{ marginTop: 12 }}>
-        <div className="pct"><b>{stats.pct}%</b><span>{stats.done} of {stats.total} done</span></div>
-        <div className="bar"><i style={{ width: `${stats.pct}%` }} /></div>
-        <div className="row"><span>Keep this screen open; interrupted uploads resume when you retry.</span></div>
-      </div>}
     </>}
-    {msg && <div className={msg.includes('failed') ? 'aerr' : 'okmsg'}>{msg}</div>}
-    {!busy && stats.done > 0 && <button className="ab line" onClick={() => onFixBatch(items.filter((i) => i.photoId).map((i) => i.photoId!))}>
-      Fix tags for this batch ({stats.done})</button>}
-    <div style={{ height: 90 }} />
-    {pending > 0 && <button className="big" disabled={busy} onClick={start}>{busy ? `Uploading… ${stats.pct}%` : `Upload ${pending} photo${pending > 1 ? 's' : ''}`}</button>}
+    {msg && <div className="okmsg">{msg}</div>}
+    <div style={{ height: 110 }} />
+    {items.length > 0 && <button className="big" onClick={start}>{'Upload ' + items.length + ' photo' + (items.length > 1 ? 's' : '')}</button>}
   </div></div>;
 }

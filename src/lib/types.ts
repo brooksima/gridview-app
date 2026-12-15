@@ -13,9 +13,12 @@ export interface Photo {
   id: string; company_id: string; territory: string | null; circuit: string | null;
   issue: string | null; severity: Severity; storage_path: string; thumb_path: string | null;
   original_name: string | null; lat: number | null; lng: number | null; has_gps: boolean;
-  taken_at: string | null; pilot_id: string; created_at: string;
+  taken_at: string | null; pilot_id: string | null; created_at: string; public_demo?: boolean;
   gimbal_pitch: number | null; is_thermal: boolean;
 }
+
+/** The sample company shown in the public demo (and to the App Review login). */
+export const DEMO_COMPANY_ID = '8b3990cb-168e-48af-b62e-2b481da4ad7f';
 
 export const SIGNUP_COMPANIES = ['DTE Energy', 'Consumers Energy', 'Toledo Edison (FirstEnergy)', 'Hancock-Wood Electric Co-op', 'Other'];
 

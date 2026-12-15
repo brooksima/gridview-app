@@ -11,7 +11,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate', // new versions install and take over automatically (skipWaiting + clientsClaim)
-      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.png'],
+      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.png', 'push-sw.js', 'legal.css'],
       manifest: {
         name: 'GridView',
         short_name: 'GridView',
@@ -33,6 +33,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,png,svg,ico,webmanifest}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: `${base}index.html`,
+        // static legal/help pages are real pages, not the app
+        navigateFallbackDenylist: [/\/(privacy|terms|support|delete-account)\/?/],
+        importScripts: ['push-sw.js'],
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,

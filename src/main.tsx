@@ -7,6 +7,9 @@ import DemoView from './components/DemoView';
 import InstallPrompt from './components/InstallPrompt';
 import OfflineBanner from './components/OfflineBanner';
 import { isDemoRoute } from './lib/supabase';
+import { applySun } from './lib/prefs';
+
+applySun();
 
 function Root() {
   const [demo, setDemo] = useState(isDemoRoute);
