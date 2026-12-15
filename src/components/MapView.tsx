@@ -35,6 +35,8 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
   const fittedRef = useRef(false);
   const spliceRef = useRef<L.LayerGroup | null>(null);
+  const markerById = useRef(new Map<string, L.Marker>());
+  const selPoleRef = useRef<string | null>(null);
   const [inv, setInv] = useState<{ poles: InvPole[]; items: InvItem[]; anchors: InvAnchor[] }>({ poles: [], items: [], anchors: [] });
   const [invOpen, setInvOpen] = useState(false);
   useEffect(() => { loadInventory(db).then(setInv).catch(() => {}); }, [db]);
@@ -76,8 +78,9 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       showCoverageOnHover: false, maxClusterRadius: 50, spiderfyOnMaxZoom: true,
       iconCreateFunction: (c) => {
         const worst = c.getAllChildMarkers().reduce((w, m) => Math.max(w, SEV_RANK[(m.options as { sev?: Severity }).sev ?? 'none']), 0);
-        const k = ['n', 'l', 'm', 'h'][worst];
-        return L.divIcon({ className: '', html: `<div class="cl ${k}">${c.getChildCount()}</div>`, iconSize: [42, 42] });
+        const sev = (['none', 'low', 'medium', 'high'] as Severity[])[worst];
+        return L.divIcon({ className: '', iconSize: [60, 64], iconAnchor: [30, 58],
+          html: '<div class="clp" title="' + c.getChildCount() + ' poles">' + poleSvg(SEV_COLOR[sev], 38, 56) + '<b>' + c.getChildCount() + '</b></div>' });
       },
     });
     map.addLayer(cluster);
@@ -116,6 +119,18 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const invOf = useMemo(() => { const m = new Map<string, InvPole>(); if (inv.poles.length) poles.forEach((pl) => { const ip = matchInvPole(inv.poles, pl); if (ip) m.set(pl.id, ip); }); return m; }, [poles, inv.poles]);
   const selPole = selId ? poleOf.get(selId) ?? null : null;
   const selInv = selPole ? invOf.get(selPole.id) ?? null : null;
+  // highlight the selected pole on the map (bigger, glowing ring, drawn on top)
+  useEffect(() => {
+    const prev = selPoleRef.current, cur = selPole?.id ?? null;
+    selPoleRef.current = cur;
+    const set = (id: string | null, on: boolean) => {
+      const mk = id ? markerById.current.get(id) : null; if (!mk) return;
+      mk.setZIndexOffset(on ? 1000 : 0);
+      mk.getElement()?.querySelector('.pole')?.classList.toggle('on', on);
+    };
+    if (prev !== cur) set(prev, false);
+    set(cur, true);
+  }, [selPole?.id, visible]);
   const canEditInv = (pl: Pole | null) => !!pl && !demo && (profile.role === 'owner' || (profile.role === 'pilot' && (!profile.company_id || profile.company_id === pl.company_id)));
   const sel = selPole?.photos.find((p) => p.id === selId) ?? null;
   // required angles per pole (0/90/180/270/nadir/thermal); the checklist + map badge are for staff (owner, pilots)
@@ -145,15 +160,16 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   useEffect(() => {
     const cluster = clusterRef.current, map = mapRef.current;
     if (!cluster || !map) return;
-    cluster.clearLayers();
+    cluster.clearLayers(); markerById.current.clear();
     const markers = visible.map(({ pole, hits }) => {
       const sev = hits.reduce<Severity>((w, p) => (SEV_RANK[p.severity] > SEV_RANK[w] ? p.severity : w), 'none');
-      const n = pole.photos.length;
       const m = L.marker([pole.lat, pole.lng], {
-        sev, title: `${n} photo${n === 1 ? '' : 's'}`,
-        icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 30],
-          html: `<div class="pole" data-pole="${pole.id}" data-n="${n}" data-sev="${sev}"><div class="pin" style="background:${SEV_COLOR[sev]}"></div>${n > 1 ? `<span class="pc">${n}</span>` : ''}${invBadge(invOf.get(pole.id))}${staff ? angBadge(angOf.get(pole.id)) : ''}</div>` }),
+        sev, title: 'Pole · ' + SEV_LABEL[sev], alt: 'Pole · ' + SEV_LABEL[sev],
+        icon: L.divIcon({ className: '', iconSize: [48, 56], iconAnchor: [24, 54],
+          html: '<div class="pole' + (selPoleRef.current === pole.id ? ' on' : '') + '" data-pole="' + pole.id + '" data-sev="' + sev + '">' + poleSvg(SEV_COLOR[sev], 30, 44) + invBadge(invOf.get(pole.id)) + (staff ? angBadge(angOf.get(pole.id)) : '') + '</div>' }),
+        zIndexOffset: selPoleRef.current === pole.id ? 1000 : 0,
       } as L.MarkerOptions);
+      markerById.current.set(pole.id, m);
       m.on('click', () => setSelId((hits.length === pole.photos.length ? pole.main : pickMain(hits)).id));
       return m;
     });
@@ -240,6 +256,16 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     {!demo && editing && <EditPhoto photo={editing} companies={companies} onClose={() => setEditing(null)}
       onSaved={(np) => { setPhotos((ps) => ps.map((x) => (x.id === np.id ? np : x))); setSelId(np.id); setEditing(null); }} />}
   </>;
+}
+
+// 2D wood distribution pole: tall shaft, crossarm, three insulators. Dark outer outline + white inner outline so it
+// reads on satellite, street and bright-sun views; the fill is the severity colour.
+const POLE_SHAPES = '<rect x="12.5" y="9" width="7" height="38" rx="1.2"/><rect x="2" y="12" width="28" height="5.5" rx="1.2"/><circle cx="5.5" cy="8.5" r="2.6"/><circle cx="16" cy="5" r="2.6"/><circle cx="26.5" cy="8.5" r="2.6"/>';
+function poleSvg(color: string, w: number, h: number) {
+  return '<svg class="psv" viewBox="-2 0 36 49" width="' + w + '" height="' + h + '" aria-hidden="true" focusable="false">'
+    + '<g fill="#0b1a33" stroke="#0b1a33" stroke-width="6.5" stroke-linejoin="round">' + POLE_SHAPES + '</g>'
+    + '<g fill="#fff" stroke="#fff" stroke-width="3.5" stroke-linejoin="round">' + POLE_SHAPES + '</g>'
+    + '<g fill="' + color + '">' + POLE_SHAPES + '</g></svg>';
 }
 
 function invBadge(ip?: InvPole) {
