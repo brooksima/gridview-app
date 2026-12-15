@@ -15,11 +15,19 @@ export interface Callout {
 }
 export type CalloutLevel = 'full' | 'short' | 'num';
 
-/** Stable order + numbers shared by the photo tags and the list: grouped by unit, then top to bottom. */
+/** Which side of the photo each label's tag goes on: by where the part is, keeping the two sides balanced. */
+function splitSides<T extends { x: number }>(cs: T[]): [T[], T[]] {
+  const sorted = [...cs].sort((a, b) => a.x - b.x);
+  const left: T[] = [], right: T[] = [];
+  sorted.forEach((p) => (p.x < 0.5 ? left : right).push(p));
+  while (left.length > right.length + 1) right.unshift(left.pop()!);
+  while (right.length > left.length + 1) left.push(right.shift()!);
+  return [left, right];
+}
+/** Numbers shared by the photo tags and the parts list, in reading order: left column top to bottom, then right. */
 export function numberCallouts<T extends Callout>(cs: T[]): (T & { n: number })[] {
-  const rank = (c: Callout) => (c.kind === 'wire' ? 1 : c.kind === 'splice' ? 2 : 0);
-  return [...cs].sort((a, b) => rank(a) - rank(b) || a.code.localeCompare(b.code) || a.y - b.y || a.x - b.x)
-    .map((c, i) => ({ ...c, n: i + 1 }));
+  const [l, r] = splitSides(cs);
+  return [...l.sort((a, b) => a.y - b.y), ...r.sort((a, b) => a.y - b.y)].map((c, i) => ({ ...c, n: i + 1 }));
 }
 export const fullText = (c: Callout) => c.component ? c.code + ' · ' + c.component + (c.letter ? ' (' + c.letter + ')' : '') : c.code;
 const shortText = (c: Callout) => {
@@ -90,12 +98,8 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
     return { ...c, ax: ox + cx * dw, ay: oy + cy * dh };
   }).filter((p) => p.ax >= -2 && p.ax <= W + 2 && p.ay >= -2 && p.ay <= H + 2);
 
-  // split left/right by where the part is; keep the two sides roughly balanced
-  const sorted = [...base].sort((a, b) => a.ax - b.ax);
-  const left: typeof base = [], right: typeof base = [];
-  sorted.forEach((p) => (p.ax < W / 2 ? left : right).push(p));
-  while (left.length > right.length + 1) right.unshift(left.pop()!);
-  while (right.length > left.length + 1) left.push(right.shift()!);
+  // same left/right split as the numbering, so the numbers run down each side in order
+  const [left, right] = splitSides(base.map((p) => ({ ...p, x: W ? p.ax / W : p.x })));
 
   // pick the most detailed tag text that fits: every tag stacked on its side within the height, and narrow
   // enough to stay in the margin or the outer third of the photo
@@ -172,18 +176,15 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
 
 /** The numbered parts list that goes with the photo, like the material table on an RUS drawing. */
 export function CalloutLegend({ callouts, active, onPick, className = '' }: { callouts: Callout[]; active?: string | null; onPick?: (id: string | null) => void; className?: string }) {
-  const rows = numberCallouts(callouts);
+  const rows = numberCallouts(callouts).sort((a, b) => a.n - b.n);
   if (!rows.length) return null;
-  const groups: { code: string; rows: typeof rows }[] = [];
-  rows.forEach((r) => { const g = groups[groups.length - 1]; if (g && g.code === r.code) g.rows.push(r); else groups.push({ code: r.code, rows: [r] }); });
   return <div className={'colegend ' + className} aria-label="Labeled parts">
-    {groups.map((g) => <div className="clg" key={g.code}>
-      <b className="clg-h">{g.code}</b>
-      {g.rows.map((r) => <button type="button" key={r.id} className={'clr' + (active === r.id ? ' on' : '') + (r.suggested ? ' sug' : '')}
+    <div className="clg">
+      {rows.map((r) => <button type="button" key={r.id} className={'clr' + (active === r.id ? ' on' : '') + (r.suggested ? ' sug' : '')}
         onClick={(e) => { e.stopPropagation(); onPick?.(active === r.id ? null : r.id); }}>
-        <i>{r.n}</i><span>{r.component || (r.kind === 'wire' ? 'Wire' : r.kind === 'splice' ? 'Splice' : 'Whole unit')}</span>{r.letter && <em>{r.letter}</em>}
+        <i>{r.n}</i><b className="clc">{r.code}</b><span>{r.component || (r.kind === 'wire' ? 'Wire' : r.kind === 'splice' ? 'Splice' : 'Whole unit')}</span>{r.letter && <em>{r.letter}</em>}
       </button>)}
-    </div>)}
+    </div>
     <p className="clg-note">Letters are the item letters used on RUS construction drawings.</p>
   </div>;
 }

@@ -577,3 +577,10 @@ html.sun .ivptrow .ivptname em{color:#0b5f99}
 .ivcomp{display:flex;flex-wrap:wrap;gap:6px;width:100%}
 .ivcomp button{min-height:44px}
 
+
+.clr .clc{font-size:11px;font-weight:800;color:#ffd23f;min-width:44px}
+.clr.sug .clc{opacity:.9}
+html.sun .clr .clc{color:#07121e}
+.colegend .clg{flex:1 1 100%}
+@media (min-width:700px){ .ivlegend .clg,.plb-legend:not(.side) .clg{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:2px 12px} }
+@media (min-width:880px) and (orientation:landscape){ .plb-legend .clg{display:flex} }
