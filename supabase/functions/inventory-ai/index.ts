@@ -94,19 +94,31 @@ const SCHEMA = {
     units: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
       code: { type: 'STRING' }, confidence: { type: 'NUMBER' }, photo: { type: 'INTEGER' }, reason: { type: 'STRING' },
       points: { type: 'ARRAY', items: { type: 'OBJECT', properties: { photo: { type: 'INTEGER' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' }, component: { type: 'STRING' }, letter: { type: 'STRING' } }, required: ['photo', 'x', 'y', 'component'] } },
-    }, required: ['code', 'confidence'] } },
-    wire: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: WIRE_TYPES }, confidence: { type: 'NUMBER' }, reason: { type: 'STRING' }, points: { type: 'ARRAY', items: { type: 'OBJECT', properties: { photo: { type: 'INTEGER' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' }, component: { type: 'STRING' }, letter: { type: 'STRING' } }, required: ['photo', 'x', 'y', 'component'] } }, }, required: ['type', 'confidence'] },
+    }, required: ['code', 'confidence', 'points'] } },
+    wire: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: WIRE_TYPES }, confidence: { type: 'NUMBER' }, reason: { type: 'STRING' }, points: { type: 'ARRAY', items: { type: 'OBJECT', properties: { photo: { type: 'INTEGER' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' }, component: { type: 'STRING' }, letter: { type: 'STRING' } }, required: ['photo', 'x', 'y', 'component'] } }, }, required: ['type', 'confidence', 'points'] },
     splices: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
       photo: { type: 'INTEGER' }, confidence: { type: 'NUMBER' }, note: { type: 'STRING' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' } }, required: ['confidence'] } },
     notes: { type: 'STRING' },
   },
   required: ['units', 'wire', 'splices'],
 };
+
+// The Gemini key: the Edge Function secret if set, otherwise Supabase Vault (ai_provider_key, service role only).
+let vaultKey: string | null | undefined;
+async function geminiKey(): Promise<string | null> {
+  const env = Deno.env.get('GEMINI_API_KEY');
+  if (env) return env;
+  if (vaultKey === undefined) {
+    try { const [r] = await sql`select public.ai_provider_key() as k`; vaultKey = (r?.k as string | null) ?? null; }
+    catch { vaultKey = null; }
+  }
+  return vaultKey;
+}
 function gemini(model: string): Provider {
   return {
     name: 'gemini', model,
     async run({ images, prompt }) {
-      const key = Deno.env.get('GEMINI_API_KEY');
+      const key = await geminiKey();
       if (!key) throw new Error('The AI service key (GEMINI_API_KEY) is not set up yet.');
       const parts: unknown[] = [{ text: prompt }, ...images.map((im) => ({ inlineData: { mimeType: im.mime, data: im.b64 } }))];
       const thinking = model.startsWith('gemini-2.5') ? { thinkingBudget: 0 } : { thinkingLevel: 'low' };
@@ -186,7 +198,7 @@ Deno.serve(async (req) => {
     if (prof.role === 'customer') return json({ ok: true, can_run: false });
     const base = { ok: true, can_run: true, enabled: cfg.enabled, provider: cfg.provider, model: cfg.model, enabled_company_ids: cfg.enabled_company_ids, demo_company_id: DEMO };
     if (!owner) return json(base);
-    return json({ ...base, settings: cfg, month: await monthUsage(), key_configured: Boolean(Deno.env.get('GEMINI_API_KEY')),
+    return json({ ...base, settings: cfg, month: await monthUsage(), key_configured: Boolean(await geminiKey()),
       est_cost_per_photo: estPerPhoto(cfg.model), price_per_mtok: prices(cfg.model) });
   }
   if (body.action !== 'suggest' || !body.pole_id || !/^[0-9a-f-]{36}$/i.test(body.pole_id)) return fail('Unknown action');
