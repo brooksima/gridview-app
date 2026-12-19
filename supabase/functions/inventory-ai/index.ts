@@ -12,6 +12,7 @@ import postgres from 'npm:postgres@3.4.5';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { encodeBase64 } from 'jsr:@std/encoding@1.0.10/base64';
 import { catalogFor, normalizeCode } from './catalog.ts';
+import { labelPole, prices as labelerPrices, type LPhoto } from './labeler.ts';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2 });
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
@@ -29,20 +30,9 @@ const CORS = {
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 const fail = (msg: string, status = 400) => json({ ok: false, error: msg }, status);
 
-// USD per 1M tokens [input, output]. Source: https://ai.google.dev/gemini-api/docs/pricing (checked Dec 15, 2026).
-function prices(model: string, at = new Date()): [number, number] {
-  const y2027 = at >= new Date('2027-01-01T00:00:00Z');
-  const t: Record<string, [number, number]> = {
-    'gemini-2.5-flash-lite': [0.10, 0.40],
-    'gemini-3.1-flash-lite': [0.25, 1.50],
-    'gemini-3.5-flash-lite': [0.30, 2.50],
-    'gemini-3.6-flash': y2027 ? [1.50, 7.50] : [0.75, 3.75],
-    'gemini-3.8-flash': y2027 ? [1.50, 7.50] : [0.75, 3.75],
-  };
-  return t[model] ?? [1.50, 7.50]; // unknown model: assume a pricier tier so the budget errs safe
-}
-// Rough pre-call estimate per photo: ~1,300 image tokens + share of the prompt/catalog + output.
-const estPerPhoto = (model: string) => { const [i, o] = prices(model); return (1300 + 1400) * i / 1e6 + 900 * o / 1e6; }; // output incl. label points
+const prices = labelerPrices;
+// Rough pre-call estimate per photo for two-pass labeling (Pass 1 whole photos + Pass 2 per-unit crops).
+const estPerPhoto = (model: string) => { const [i, o] = prices(model); return 4500 * i / 1e6 + 2500 * o / 1e6; };
 
 type Photo = { id: string; storage_path: string; thumb_path: string | null; is_thermal: boolean; gimbal_pitch: number | null; lat: number | null; lng: number | null; original_name: string | null; angle_slot: string | null };
 /** The only photo angles the inventory uses (keep in sync with INVENTORY_SLOTS in src/lib/angles.ts). */
@@ -54,9 +44,9 @@ type Suggestion = {
   notes?: string;
 };
 type Usage = { input: number; output: number };
-type Pt = { photo?: number; x?: number; y?: number; component?: string; letter?: string };
-type Ctx = { pole: Record<string, unknown>; photos: Photo[]; images: { mime: string; b64: string }[]; prompt: string };
-type Provider = { name: string; model: string; run: (ctx: Ctx) => Promise<{ s: Suggestion; usage: Usage }> };
+type Pt = { photo?: number; x?: number; y?: number; component?: string; letter?: string | null };
+type Ctx = { pole: Record<string, unknown>; photos: Photo[]; images: { mime: string; b64: string; bytes: Uint8Array }[]; prompt: string; cat: Awaited<ReturnType<typeof catalogFor>>; hints: string[] };
+type Provider = { name: string; model: string; run: (ctx: Ctx) => Promise<{ s: Suggestion; usage: Usage; cost?: number }> };
 
 const WIRE_TYPES = ['ACSR', 'AAC', 'AAAC', 'Copper', 'Covered', 'Unknown'];
 
@@ -117,30 +107,30 @@ async function geminiKey(): Promise<string | null> {
 function gemini(model: string): Provider {
   return {
     name: 'gemini', model,
-    async run({ images, prompt }) {
+    async run({ photos, images, cat, hints }) {
       const key = await geminiKey();
       if (!key) throw new Error('The AI service key (GEMINI_API_KEY) is not set up yet.');
-      const parts: unknown[] = [{ text: prompt }, ...images.map((im) => ({ inlineData: { mimeType: im.mime, data: im.b64 } }))];
-      const thinking = model.startsWith('gemini-2.5') ? { thinkingBudget: 0 } : { thinkingLevel: 'low' };
-      const call = async (full: boolean) => {
-        const generationConfig: Record<string, unknown> = { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: 'application/json' };
-        if (full) { generationConfig.responseSchema = SCHEMA; generationConfig.thinkingConfig = thinking; }
-        return await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig }),
-        });
+      const lphotos: LPhoto[] = images.map((im, idx) => ({
+        bytes: im.bytes,
+        slot: String(photos[idx]?.angle_slot ?? '0'),
+        thermal: Boolean(photos[idx]?.is_thermal),
+        pitch: photos[idx]?.gimbal_pitch ?? null,
+      }));
+      const r = await labelPole(lphotos, {
+        key,
+        pass1Model: model,
+        pass2Model: model,
+        catalogText: cat.text,
+        catalogLabel: cat.label,
+        hints,
+        normalize: (c) => normalizeCode(c, cat),
+        wireTypes: WIRE_TYPES,
+      });
+      return {
+        s: { units: r.units, wire: r.wire, splices: r.splices, notes: r.notes },
+        usage: r.usage,
+        cost: r.cost,
       };
-      let res = await call(true);
-      if (res.status === 400) res = await call(false); // some models reject the schema/thinking options; retry plain JSON mode
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error('AI service error ' + res.status + ': ' + String(body?.error?.message ?? '').slice(0, 300));
-      const text = (body?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
-      const um = body?.usageMetadata ?? {};
-      const usage = { input: um.promptTokenCount ?? 0, output: (um.candidatesTokenCount ?? 0) + (um.thoughtsTokenCount ?? 0) };
-      let s: Suggestion;
-      try { s = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); }
-      catch { throw Object.assign(new Error('The AI answer could not be read.'), { usage }); }
-      return { s, usage };
     },
   };
 }
@@ -257,7 +247,7 @@ Deno.serve(async (req) => {
 
   try {
     // Download the photos with the caller's own rights (storage RLS applies).
-    const images: { mime: string; b64: string }[] = [];
+    const images: { mime: string; b64: string; bytes: Uint8Array }[] = [];
     if (provider.name !== 'mock') {
       let total = 0;
       for (const p of photos) {
@@ -265,7 +255,8 @@ Deno.serve(async (req) => {
         if (data && total + data.size > MAX_INLINE_BYTES && p.thumb_path) ({ data } = await userDb.storage.from('photos').download(p.thumb_path));
         if (!data) continue;
         total += data.size;
-        images.push({ mime: data.type && data.type.startsWith('image/') ? data.type : 'image/jpeg', b64: encodeBase64(new Uint8Array(await data.arrayBuffer())) });
+        const bytes = new Uint8Array(await data.arrayBuffer());
+        images.push({ mime: data.type && data.type.startsWith('image/') ? data.type : 'image/jpeg', b64: encodeBase64(bytes), bytes });
       }
       if (!images.length) throw new Error('Could not open this pole\'s photos.');
     }
@@ -275,7 +266,7 @@ Deno.serve(async (req) => {
     const hints = hintRows.map((h) => h.action === 'fix' ? '- ' + h.kind + ': AI said ' + (h.ai_value ?? '?') + ', crew corrected to ' + h.human_value
       : h.action === 'reject' ? '- ' + h.kind + ': AI suggested ' + (h.ai_value ?? '?') + ' but it was wrong (rejected)'
       : '- ' + h.kind + ': crew added ' + h.human_value + ' that the AI missed');
-    const { s, usage } = await provider.run({ pole, photos, images, prompt: buildPrompt(cat.text, cat.label, photos, hints) });
+    const { s, usage, cost: runCost } = await provider.run({ pole, photos, images, prompt: buildPrompt(cat.text, cat.label, photos, hints), cat, hints });
 
     const clamp = (x: unknown) => Math.max(0, Math.min(1, Number(x) || 0));
     const photoAt = (i?: number) => (i && i >= 1 && i <= photos.length ? photos[i - 1] : null);
@@ -333,7 +324,7 @@ Deno.serve(async (req) => {
         status = case when status = 'confirmed' then status else 'suggested'::public.inventory_status end where id = ${pole.id}`;
     });
     const [pi, po] = prices(provider.model);
-    const cost = provider.name === 'mock' ? 0 : (usage.input * pi + usage.output * po) / 1e6;
+    const cost = provider.name === 'mock' ? 0 : (runCost ?? (usage.input * pi + usage.output * po) / 1e6);
     await sql`update public.ai_usage set status = 'ok', input_tokens = ${usage.input}, output_tokens = ${usage.output}, cost_usd = ${cost} where id = ${usageId}`;
     return json({ ok: true, provider: provider.name, model: provider.model, photos: photos.length, cost_usd: cost, added, points: pointsAdded, dropped });
   } catch (e) {

@@ -140,9 +140,11 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
   const selSlot = sel ? slotOf(sel) : null;
   const onInvPhoto = !!selSlot && INVENTORY_SLOTS.has(selSlot);
   const invTarget = selPole ? (selPole.photos.find((p) => slotOf(p) === '0') ?? selPole.photos.find((p) => slotOf(p) === '180') ?? null) : null;
-  // RUS labels for the selected photo (0°/180° only). Customers see confirmed items; staff and the public demo see suggestions too.
+  const onThermalPhoto = !!sel && (sel.is_thermal || selSlot === 'thermal');
+  const onCalloutPhoto = onInvPhoto || onThermalPhoto;
+  // RUS labels (0°/180°) and thermal temperature tags (thermal photos). Customers see confirmed items; staff and the public demo see suggestions too.
   const callouts = useMemo<Callout[]>(() => {
-    if (!sel || !onInvPhoto) return [];
+    if (!sel || !onCalloutPhoto) return [];
     const byId = new Map(inv.items.map((i) => [i.id, i]));
     return inv.anchors.filter((a) => a.photo_id === sel.id).flatMap((a) => {
       const it = byId.get(a.item_id);
@@ -150,7 +152,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       if (!staff && !demo && it.status !== 'confirmed') return [];
       return [toCallout(a, it)];
     });
-  }, [sel, onInvPhoto, inv.items, inv.anchors, staff, demo]);
+  }, [sel, onCalloutPhoto, inv.items, inv.anchors, staff, demo]);
   const setSlot = async (p: Photo, slot: Slot | null) => {
     const { data, error } = await db.from('photos').update({ angle_slot: slot, angle_source: 'manual' }).eq('id', p.id).select().single();
     if (error) throw error;
@@ -235,7 +237,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     {!loading && !err && photos.length === 0 && <div className="hint">{demo ? 'Demo data is unavailable right now — please try again shortly.' : staff ? 'No photos yet — use Upload to add some.' : 'No inspection photos yet.'}</div>}
     <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
-      inventory={invAllowed && onInvPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
+      inventory={invAllowed && onCalloutPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
       invHint={invAllowed && !onInvPhoto ? { target: invTarget, onGo: () => invTarget && setSelId(invTarget.id) } : null}
       angles={staff && selPole ? angOf.get(selPole.id) ?? null : null} callouts={callouts}
       onSlot={!demo && sel && canEditPhoto(profile, sel) ? (slot) => setSlot(sel, slot) : null}

@@ -21,7 +21,8 @@ type Props = {
   canEdit: boolean; demo?: boolean; onClose: () => void; onChanged: (pole: InvPole | null, items: InvItem[], anchors?: InvAnchor[]) => void;
 };
 
-type Placing = { itemId: string; anchorId?: string; part?: Part };
+type Placing = { itemId: string; anchorId?: string; part?: Part; tempF?: number | null };
+const THERMAL_PARTS: Part[] = [{ name: 'Insulator', letter: null }, { name: 'Arrester', letter: null }, { name: 'Transformer tank', letter: null }, { name: 'Cutout', letter: null }];
 
 export default function InventoryReview({ db, profile, pole, company, inv: inv0, items: items0, anchors: anchors0 = [], canEdit, demo = false, onClose, onChanged }: Props) {
   const [inv, setInv] = useState<InvPole | null>(inv0);
@@ -37,10 +38,14 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const [picker, setPicker] = useState<{ itemId?: string } | null>(null);
   const [splicePick, setSplicePick] = useState(false);
   const [big, setBig] = useState<Photo | null>(null);
-  // Only the pole's 0° and 180° photos carry the inventory (the AI looks at just these two views).
+  // 0° and 180° photos carry RUS inventory; thermal photos carry °F temperature tags.
   const invPhotos = useMemo(() => pole.photos.filter((p) => { const s = slotOf(p); return !!s && INVENTORY_SLOTS.has(s); })
     .sort((a, b) => (slotOf(a) === '0' ? 0 : 1) - (slotOf(b) === '0' ? 0 : 1)), [pole]);
-  const [cur, setCur] = useState<Photo>(invPhotos[0] ?? pole.main);
+  const reviewPhotos = useMemo(() => {
+    const th = pole.photos.filter((p) => p.is_thermal || slotOf(p) === 'thermal');
+    return [...invPhotos, ...th];
+  }, [pole, invPhotos]);
+  const [cur, setCur] = useState<Photo>(invPhotos[0] ?? reviewPhotos[0] ?? pole.main);
 
   useEffect(() => { loadCatalog(db).then(setUnits).catch(() => {}); }, [db]);
   const poleBulletin = useMemo(() => guessBulletin(items.filter((i) => i.kind === 'rus_unit').map((i) => i.value)), [items]);
@@ -67,7 +72,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   // Label points: the owner, or the pilot who uploaded that photo, may place or move them.
   const canPoint = (ph: Photo) => canEdit && (profile.role === 'owner' || ph.pilot_id === profile.id);
   const putPoint = (pl: Placing, ph: Photo, x: number, y: number) => run('pt', async () => {
-    const a = await saveAnchor(db, { id: pl.anchorId, itemId: pl.itemId, photoId: ph.id, x, y, component: pl.part?.name ?? null, letter: pl.part?.letter ?? null });
+    const a = await saveAnchor(db, { id: pl.anchorId, itemId: pl.itemId, photoId: ph.id, x, y, component: pl.part?.name ?? null, letter: pl.part?.letter ?? null, tempF: pl.tempF });
     const na = [...anchors.filter((z) => z.id !== a.id), a];
     setPlace(null); setMsg('Label point saved.'); setAnchors(na); onChanged(inv, items, na);
   });
@@ -83,7 +88,18 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
       return [toCallout(a, it)];
     });
   };
-  const moveOn = (ph: Photo) => (canPoint(ph) ? (id: string, x: number, y: number) => { const a = anchors.find((z) => z.id === id); if (a) putPoint({ itemId: a.item_id, anchorId: a.id }, ph, x, y); } : undefined);
+  const moveOn = (ph: Photo) => (canPoint(ph) ? (id: string, x: number, y: number) => { const a = anchors.find((z) => z.id === id); if (a) putPoint({ itemId: a.item_id, anchorId: a.id, tempF: a.temp_f ?? undefined }, ph, x, y); } : undefined);
+  const editTemp = (a: InvAnchor) => {
+    const raw = window.prompt('Measured temperature (°F) for ' + (a.component || 'component'), a.temp_f != null ? String(a.temp_f) : '');
+    if (raw == null) return;
+    const num = Number(raw.trim());
+    if (!Number.isFinite(num) || num < -60 || num > 1000) { setErr('Enter a valid temperature in °F (-60 to 1000).'); return; }
+    void run('pt', async () => {
+      const saved = await saveAnchor(db, { id: a.id, itemId: a.item_id, photoId: a.photo_id, x: a.x, y: a.y, tempF: Math.round(num * 10) / 10 });
+      const na = [...anchors.filter((z) => z.id !== saved.id), saved];
+      setMsg('Temperature updated.'); setAnchors(na); onChanged(inv, items, na);
+    });
+  };
   const placeOn = (ph: Photo) => (place && canPoint(ph) ? (x: number, y: number) => putPoint(place, ph, x, y) : undefined);
   const activeOn = (ph: Photo) => (place ? (place.anchorId ? [place.anchorId] : anchors.filter((a) => a.item_id === place.itemId && a.photo_id === ph.id).map((a) => a.id)) : null);
   const placeName = (pl: Placing | null) => { if (!pl) return ''; const it = items.find((i) => i.id === pl.itemId); const a = pl.anchorId ? anchors.find((z) => z.id === pl.anchorId) : null;
@@ -180,21 +196,32 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
       {canPoint(cur) && it.status !== 'rejected' && (() => {
         const mine = anchors.filter((z) => z.item_id === it.id && z.photo_id === cur.id);
         const pb = busy === 'pt';
-        const parts = partsFor(it.value, it.kind);
+        const parts = cur.is_thermal ? THERMAL_PARTS : partsFor(it.value, it.kind);
         const isMine = place?.itemId === it.id;
         return <div className="ivb sm ivpt">
           {mine.length > 0 && <div className="ivpts">{mine.map((a) => <div className="ivptrow" key={a.id}>
-            <span className="ivptname">📍 {(a.item_letter && MATERIAL[a.item_letter]) || a.component || 'Whole unit'}{a.item_letter && <em>{a.item_letter}</em>}{a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</span>
+            <span className="ivptname">{a.temp_f != null ? '🌡' : '📍'} {(a.item_letter && MATERIAL[a.item_letter]) || a.component || 'Whole unit'}{a.temp_f != null && <em>{Number(a.temp_f).toFixed(1)}°F</em>}{a.item_letter && <em>{a.item_letter}</em>}{a.source === 'ai' && a.status === 'suggested' && <i className="tg sug">AI point</i>}</span>
             {place?.anchorId === a.id
               ? <><span className="ivpthint">Tap the new spot</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
-              : <><button className="chg" disabled={pb} onClick={() => { setPlace({ itemId: it.id, anchorId: a.id }); setLabels(true); }}>Move</button>
+              : <>{cur.is_thermal && <button className="chg" disabled={pb} onClick={() => editTemp(a)}>°F</button>}
+                <button className="chg" disabled={pb} onClick={() => { setPlace({ itemId: it.id, anchorId: a.id, tempF: a.temp_f ?? undefined }); setLabels(true); }}>Move</button>
                 <button className="chg" disabled={pb} onClick={() => dropPoint(a)}>Remove</button></>}
           </div>)}</div>}
           {isMine && !place?.anchorId
             ? <><span className="ivpthint">Tap the {place?.part?.name ?? 'part'} on the {viewLabel(cur)} photo</span><button className="chg" onClick={() => setPlace(null)}>Cancel</button></>
             : partsOf === it.id
               ? <div className="ivcomp" role="group" aria-label="Which part?">
-                {parts.map((pt) => <button key={pt.name} className="chg" onClick={() => { setPlace({ itemId: it.id, part: pt }); setPartsOf(null); setLabels(true); }}>{pt.name}{pt.letter ? ' (' + pt.letter + ')' : ''}</button>)}
+                {parts.map((pt) => <button key={pt.name} className="chg" onClick={() => {
+                  let tf: number | undefined;
+                  if (cur.is_thermal) {
+                    const raw = window.prompt('Measured temperature (°F) for ' + pt.name, '');
+                    if (raw == null) return;
+                    const num = Number(raw.trim());
+                    if (!Number.isFinite(num) || num < -60 || num > 1000) { setErr('Enter a valid temperature in °F (-60 to 1000).'); return; }
+                    tf = Math.round(num * 10) / 10;
+                  }
+                  setPlace({ itemId: it.id, part: pt, tempF: tf }); setPartsOf(null); setLabels(true);
+                }}>{pt.name}{pt.letter ? ' (' + pt.letter + ')' : ''}</button>)}
                 {it.kind === 'rus_unit' && <button className="chg" onClick={() => { setPlace({ itemId: it.id }); setPartsOf(null); setLabels(true); }}>Whole unit</button>}
                 <button className="chg" onClick={() => setPartsOf(null)}>Cancel</button></div>
               : <button className="chg" disabled={pb} onClick={() => (parts.length ? setPartsOf(it.id) : (setPlace({ itemId: it.id }), setLabels(true)))}>📍 {mine.length ? 'Add another point' : 'Point to it on photo'}</button>}
@@ -230,14 +257,14 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
           {(labels || place) && <Callouts key={cur.id} callouts={calloutsFor(cur)} fit="contain" size="md" onMove={moveOn(cur)} onPlace={placeOn(cur)} active={place ? activeOn(cur) : lgPick} />}
         </div>
         <span className="ptag">{viewLabel(cur)}</span>
-        {calloutsFor(cur).length > 0 && <LabelsToggle on={labels} set={setLabels} count={calloutsFor(cur).length} />}
+        {calloutsFor(cur).length > 0 && <LabelsToggle on={labels} set={setLabels} count={calloutsFor(cur).length} thermal={cur.is_thermal} />}
         <button className="ivzoom" onClick={(e) => { e.stopPropagation(); setBig(cur); }} aria-label="Open photo full screen">⤢</button></div>
       {labels && !place && calloutsFor(cur).length > 0 && <CalloutLegend className="ivlegend" callouts={calloutsFor(cur)} active={lgPick} onPick={setLgPick} />}
       {place && <p className="ivpickmsg">📍 Tap the <b>{placeName(place)}</b> on the photo. Use ⤢ for a bigger photo. <button className="lnkbtn" onClick={() => setPlace(null)}>Cancel</button></p>}
-      <div className="strip ivstrip" aria-label="The pole's 0° and 180° photos">
-        {invPhotos.map((p) => <button key={p.id} aria-pressed={p.id === cur.id} className={'th' + (p.id === cur.id ? ' on' : '') + (splicePick ? ' pick' : '')} onClick={() => (splicePick ? addSplice(p) : setCur(p))}
+      <div className="strip ivstrip" aria-label="The pole's 0°, 180°, and thermal photos">
+        {reviewPhotos.map((p) => <button key={p.id} aria-pressed={p.id === cur.id} className={'th' + (p.id === cur.id ? ' on' : '') + (splicePick ? ' pick' : '')} onClick={() => (splicePick ? addSplice(p) : setCur(p))}
           title={viewLabel(p)}>
-          {thumb(p) ? <img src={thumb(p)} alt="" loading="lazy" /> : null}<em>{SLOT_LABEL[slotOf(p)!]}</em></button>)}
+          {thumb(p) ? <img src={thumb(p)} alt="" loading="lazy" /> : null}<em>{p.is_thermal || slotOf(p) === 'thermal' ? 'IR' : SLOT_LABEL[slotOf(p)!]}</em></button>)}
       </div>
       {!invPhotos.length && <p className="ivpickmsg">No photo at this pole is tagged 0° or 180° yet. Close this, open the pole's side photos and use “Set angle”.</p>}
       {splicePick && <p className="ivpickmsg">Tap the photo that shows the splice. <button className="lnkbtn" onClick={() => setSplicePick(false)}>Cancel</button></p>}

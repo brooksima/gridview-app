@@ -17,12 +17,13 @@ export default function PhotoLightbox({ url, thumb, title, callouts, onClose, on
   }, [onClose]);
   const show = on || !!onPlace;
   const legend = show && callouts.length > 0;
+  const isThermal = callouts.length > 0 && callouts.every((c) => c.temp_f != null);
   const act = pick ?? active ?? null;
   return createPortal(<div className="plb" role="dialog" aria-label={title}>
     <div className="plb-bar">
       <b>{title}</b>
-      {callouts.length > 0 && <LabelsToggle on={on} set={setOn} count={callouts.length} />}
-      {legend && <button type="button" className={'plb-list' + (list ? ' on' : '')} aria-pressed={list} onClick={() => setList(!list)}>☰ Parts</button>}
+      {callouts.length > 0 && <LabelsToggle on={on} set={setOn} count={callouts.length} thermal={isThermal} />}
+      {legend && <button type="button" className={'plb-list' + (list ? ' on' : '')} aria-pressed={list} onClick={() => setList(!list)}>{isThermal ? '🌡 Temps' : '☰ Parts'}</button>}
       {url && <a className="plb-orig" href={url} target="_blank" rel="noreferrer">Original</a>}
       <button className="plb-x" onClick={onClose} aria-label="Close">✕</button>
     </div>

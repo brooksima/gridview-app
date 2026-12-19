@@ -11,7 +11,9 @@ export interface Callout {
   component?: string | null;
   /** RUS drawing item letter, e.g. "a" */
   letter?: string | null;
-  kind?: 'rus_unit' | 'wire' | 'splice';
+  /** Measured temperature in °F (thermal photo callouts) */
+  temp_f?: number | null;
+  kind?: 'rus_unit' | 'wire' | 'splice' | 'thermal';
   suggested?: boolean;
 }
 export type CalloutLevel = 'full' | 'short' | 'num';
@@ -31,10 +33,17 @@ export function numberCallouts<T extends Callout>(cs: T[]): (T & { n: number })[
   return [...l.sort((a, b) => a.y - b.y), ...r.sort((a, b) => a.y - b.y)].map((c, i) => ({ ...c, n: i + 1 }));
 }
 /** The part's name: the material name from the unit's RUS drawing table when it has an item letter. */
-export const partName = (c: Callout) => (c.letter && MATERIAL[c.letter]) || c.component || (c.kind === 'wire' ? 'Wire' : c.kind === 'splice' ? 'Splice' : 'Whole unit');
-export const fullText = (c: Callout) => (c.kind === 'rus_unit' || !c.kind ? c.code + ' · ' : '') + (c.letter ? c.letter + ' · ' : '') + partName(c);
-/** Tag text. The unit code appears once per assembly (on its first tag); other tags show just the item letter and part. */
+export const fmtTemp = (t: number) => t.toFixed(1) + '°F';
+export const partName = (c: Callout) => c.temp_f != null ? (c.component || 'Component') : (c.letter && MATERIAL[c.letter]) || c.component || (c.kind === 'wire' ? 'Wire' : c.kind === 'splice' ? 'Splice' : 'Whole unit');
+export const fullText = (c: Callout) => c.temp_f != null ? partName(c) + ' · ' + fmtTemp(c.temp_f) : (c.kind === 'rus_unit' || !c.kind ? c.code + ' · ' : '') + (c.letter ? c.letter + ' · ' : '') + partName(c);
+/** Tag text. The unit code appears once per assembly (on its first tag); other tags show just the item letter and part. Thermal tags show part + °F. */
 const tagText = (c: Callout, lv: CalloutLevel, first: boolean) => {
+  if (c.temp_f != null) {
+    const nm = partName(c);
+    if (lv === 'full') return nm + ' · ' + fmtTemp(c.temp_f);
+    if (lv === 'short') return nm.split(/[\s(,-]/)[0] + ' ' + fmtTemp(c.temp_f);
+    return fmtTemp(c.temp_f);
+  }
   const unit = c.kind === 'wire' || c.kind === 'splice' ? '' : c.code;
   const head = first && unit ? unit + '  ' : '';
   if (c.kind === 'wire' || c.kind === 'splice') return lv === 'full' ? c.code + ' · ' + (c.component ?? '') : c.code;
@@ -193,6 +202,21 @@ export default function Callouts({ callouts, fit, size = 'md', onMove, onPlace, 
 export function CalloutLegend({ callouts, active, onPick, className = '' }: { callouts: Callout[]; active?: string[] | null; onPick?: (ids: string[] | null) => void; className?: string }) {
   const rows = numberCallouts(callouts);
   if (!rows.length) return null;
+  const isThermal = rows.every((r) => r.temp_f != null);
+  if (isThermal) {
+    const on = new Set(active ?? []);
+    return <div className={'colegend thermal ' + className} aria-label="Measured temperatures">
+      <div className="clg">
+        <b className="clg-h">Thermal temperatures</b>
+        {rows.map((r) => { const sel = on.has(r.id);
+          return <button type="button" key={r.id} className={'clr' + (sel ? ' on' : '') + (r.suggested ? ' sug' : '')}
+            onClick={(e) => { e.stopPropagation(); onPick?.(sel ? null : [r.id]); }}>
+            <i>{r.n}</i><span>{partName(r)}</span><em className="temp">{fmtTemp(r.temp_f!)}</em>
+          </button>; })}
+      </div>
+      <p className="clg-note">Component temperatures measured from radiometric DJI thermal imagery (°F).</p>
+    </div>;
+  }
   const groups: { code: string; items: { key: string; letter: string | null; name: string; ids: string[]; sug: boolean }[] }[] = [];
   rows.forEach((r) => {
     let g = groups.find((x) => x.code === r.code); if (!g) groups.push(g = { code: r.code, items: [] });
@@ -225,7 +249,7 @@ export function useLabelsPref(): [boolean, (v: boolean) => void] {
 }
 
 /** The small "Labels" on/off switch shown on photos that have labels. */
-export function LabelsToggle({ on, set, count }: { on: boolean; set: (v: boolean) => void; count: number }) {
+export function LabelsToggle({ on, set, count, thermal = false }: { on: boolean; set: (v: boolean) => void; count: number; thermal?: boolean }) {
   return <button type="button" className={'lbltog' + (on ? ' on' : '')} aria-pressed={on} onClick={(e) => { e.stopPropagation(); e.preventDefault(); set(!on); }}
-    title={on ? 'Hide RUS labels' : 'Show RUS labels'}>🏷 Labels{count ? ' · ' + count : ''}<i>{on ? 'On' : 'Off'}</i></button>;
+    title={on ? (thermal ? 'Hide temperatures' : 'Hide RUS labels') : (thermal ? 'Show temperatures' : 'Show RUS labels')}>{thermal ? '🌡 Temps' : '🏷 Labels'}{count ? ' · ' + count : ''}<i>{on ? 'On' : 'Off'}</i></button>;
 }

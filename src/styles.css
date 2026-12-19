@@ -588,3 +588,13 @@ html.sun .clr .clc{color:#07121e}
 .clr i{min-width:24px;width:auto;padding:0 6px;border-radius:12px;white-space:nowrap}
 .clr{width:100%}.clr span{flex:1;min-width:0}.clr em{flex:none}
 @media (min-width:880px) and (orientation:landscape){ .plb-legend{width:330px} }
+
+.co.k-thermal .co-tag{fill:rgba(6,16,34,.92);stroke:#38e8ff;stroke-width:1.4}
+.co.k-thermal .co-line{stroke:#38e8ff;stroke-width:1.8}
+.co.k-thermal .co-dot{fill:#38e8ff;stroke:#061022;stroke-width:2}
+.co.k-thermal.on .co-tag{stroke:#fff;stroke-width:2}
+html.sun .co.k-thermal .co-tag{fill:#e6fbff;stroke:#004d66}
+html.sun .co.k-thermal .co-line{stroke:#07121e}
+html.sun .co.k-thermal .co-dot{fill:#00b4d8;stroke:#07121e}
+.colegend.thermal .clr em.temp{color:#38e8ff;font-weight:800;font-style:normal}
+html.sun .colegend.thermal .clr em.temp{color:#005f73}

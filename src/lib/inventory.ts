@@ -27,6 +27,8 @@ export interface InvAnchor {
   component: string | null;
   /** RUS drawing item letter, e.g. "a" */
   item_letter: string | null;
+  /** Measured component temperature in °F (radiometric thermal callouts) */
+  temp_f?: number | null;
 }
 export interface RusUnit { code: string; section: string; category: string; section_title: string; description: string; is_guide: boolean }
 
@@ -92,11 +94,14 @@ export async function loadInventory(db: SupabaseClient) {
 }
 
 /** Place a new label point (an item can have several on one photo, one per component), or move one (pass id). */
-export async function saveAnchor(db: SupabaseClient, a: { id?: string; itemId: string; photoId: string; x: number; y: number; component?: string | null; letter?: string | null }) {
+export async function saveAnchor(db: SupabaseClient, a: { id?: string; itemId: string; photoId: string; x: number; y: number; component?: string | null; letter?: string | null; tempF?: number | null }) {
   const c = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
+  const upd: Record<string, unknown> = { x: c(a.x), y: c(a.y) };
+  if (a.tempF !== undefined) upd.temp_f = a.tempF;
+  if (a.component !== undefined && a.id) upd.component = a.component;
   const q = a.id
-    ? db.from('inventory_anchors').update({ x: c(a.x), y: c(a.y) }).eq('id', a.id)
-    : db.from('inventory_anchors').insert({ item_id: a.itemId, photo_id: a.photoId, x: c(a.x), y: c(a.y), component: a.component ?? null, item_letter: a.letter ?? null });
+    ? db.from('inventory_anchors').update(upd).eq('id', a.id)
+    : db.from('inventory_anchors').insert({ item_id: a.itemId, photo_id: a.photoId, x: c(a.x), y: c(a.y), component: a.component ?? null, item_letter: a.letter ?? null, temp_f: a.tempF ?? null });
   const { data, error } = await q.select().single();
   if (error) throw new Error(/row-level security|permission denied|42501|PGRST116/i.test(error.message + error.code)
     ? 'Only the owner or the pilot who uploaded this photo can place its labels.' : error.message);
@@ -262,8 +267,9 @@ const viewName = (ph: Photo) => { const s = slotOf(ph); return s === 'nadir' ? '
 
 /** One label on a photo: the unit's code plus the part this point is on (wire and splices included). */
 export function toCallout(a: InvAnchor, it: InvItem) {
-  const kind = it.kind === 'wire' ? 'wire' as const : it.kind === 'splice' ? 'splice' as const : 'rus_unit' as const;
+  const temp_f = a.temp_f != null ? Number(a.temp_f) : null;
+  const kind = temp_f != null ? 'thermal' as const : it.kind === 'wire' ? 'wire' as const : it.kind === 'splice' ? 'splice' as const : 'rus_unit' as const;
   const code = kind === 'wire' ? 'Wire' : kind === 'splice' ? 'Splice' : it.value;
   const component = a.component ?? (kind === 'wire' ? wireLabel(it.value) : kind === 'splice' ? 'splice' : null);
-  return { id: a.id, x: a.x, y: a.y, code, component, letter: a.item_letter, kind, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' };
+  return { id: a.id, x: a.x, y: a.y, code, component, letter: a.item_letter, temp_f, kind, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' };
 }
