@@ -238,6 +238,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
       inventory={invAllowed && onCalloutPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
+      defects={selInv ? inv.items.filter((i) => i.pole_id === selInv.id && i.kind === 'defect' && i.status !== 'rejected' && (staff || demo || i.status === 'confirmed')) : []}
       invHint={invAllowed && !onInvPhoto ? { target: invTarget, onGo: () => invTarget && setSelId(invTarget.id) } : null}
       angles={staff && selPole ? angOf.get(selPole.id) ?? null : null} callouts={callouts}
       onSlot={!demo && sel && canEditPhoto(profile, sel) ? (slot) => setSlot(sel, slot) : null}
@@ -249,13 +250,22 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       items={selInv ? inv.items.filter((i) => i.pole_id === selInv.id) : []}
       anchors={selInv ? inv.anchors.filter((a) => inv.items.some((i) => i.id === a.item_id && i.pole_id === selInv.id)) : []}
       canEdit={canEditInv(selPole)} demo={demo} onClose={() => setInvOpen(false)}
-      onChanged={(np, ni, na) => setInv((cur) => {
-        if (!np) return cur;
-        const poles = cur.poles.some((p) => p.id === np.id) ? cur.poles.map((p) => (p.id === np.id ? np : p)) : [...cur.poles, np];
-        const old = new Set(cur.items.filter((i) => i.pole_id === np.id).map((i) => i.id));
-        return { poles, items: [...cur.items.filter((i) => i.pole_id !== np.id), ...ni],
-          anchors: na ? [...cur.anchors.filter((a) => !old.has(a.item_id)), ...na] : cur.anchors };
-      })} />}
+      onChanged={(np, ni, na, refreshPhotos) => {
+        if (refreshPhotos && np?.photo_ids?.length) {
+          db.from('photos').select('*').in('id', np.photo_ids).then(({ data }) => {
+            if (!data?.length) return;
+            const byId = new Map((data as Photo[]).map((p) => [p.id, p]));
+            setPhotos((ps) => ps.map((x) => byId.get(x.id) ?? x));
+          });
+        }
+        setInv((cur) => {
+          if (!np) return cur;
+          const poles = cur.poles.some((p) => p.id === np.id) ? cur.poles.map((p) => (p.id === np.id ? np : p)) : [...cur.poles, np];
+          const old = new Set(cur.items.filter((i) => i.pole_id === np.id).map((i) => i.id));
+          return { poles, items: [...cur.items.filter((i) => i.pole_id !== np.id), ...ni],
+            anchors: na ? [...cur.anchors.filter((a) => !old.has(a.item_id)), ...na] : cur.anchors };
+        });
+      }} />}
     {!demo && editing && <EditPhoto photo={editing} companies={companies} onClose={() => setEditing(null)}
       onSaved={(np) => { setPhotos((ps) => ps.map((x) => (x.id === np.id ? np : x))); setSelId(np.id); setEditing(null); }} />}
   </>;
@@ -285,8 +295,9 @@ function uniq(v: (string | null)[]) {
   return [...new Set(v.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, invHint, angles, onSlot, callouts }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, defects = [], invHint, angles, onSlot, callouts }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
   callouts: Callout[];
+  defects?: InvItem[];
   invHint: { target: Photo | null; onGo: () => void } | null; angles: Checklist | null; onSlot: ((slot: Slot | null) => Promise<void>) | null;
   onPick: (id: string) => void; onClose: () => void; company: string; pilot: string;
   canEdit: boolean; onEdit: () => void; onDeleted: (id: string) => void;
@@ -405,8 +416,12 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
         {photo.has_gps && <a className="btn s" style={{ textDecoration: 'none', color: 'inherit' }} target="_blank" rel="noreferrer"
           href={`https://www.google.com/maps/search/?api=1&query=${pole && isNadir(pole.main) ? `${pole.lat},${pole.lng}` : `${photo.lat},${photo.lng}`}`}>Directions</a>}
       </div>
+      {defects.length > 0 && <div className={'inv-def-banner ' + (defects.some((d) => d.defect_severity === 'high') ? 'sev-high' : 'sev-medium')}>
+        <b>⚠ {defects.length} Missing / Detached Part{defects.length === 1 ? '' : 's'}</b>
+        {defects.slice(0, 2).map((d) => <small key={d.id}><b>{d.value}</b> ({d.defect_condition ?? 'missing'}){d.note ? ' — ' + d.note : ''}</small>)}
+      </div>}
       {inventory && <button className={'invbtn ' + inventory.status} onClick={inventory.open}>
-        <span>📋 <b>Pole inventory</b><small>RUS units · wire type · splices</small></span><i>{inventory.label} ›</i></button>}
+        <span>📋 <b>Pole inventory</b><small>{defects.length ? defects.length + ' missing/damaged · ' : ''}RUS units · wire type · splices</small></span><i>{inventory.label} ›</i></button>}
       {invHint && <div className="invhint">📋 Pole inventory is on this pole's <b>0°</b> and <b>180°</b> photos.
         {invHint.target ? <button className="btn s" onClick={invHint.onGo}>Go to the {SLOT_LABEL[slotOf(invHint.target) as Slot]} photo</button>
           : <span> {onSlot ? 'Set one photo here as 0° or 180° (Set angle above) to use it.' : 'None of the photos here is tagged 0° or 180° yet.'}</span>}</div>}

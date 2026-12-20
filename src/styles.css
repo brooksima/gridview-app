@@ -598,3 +598,32 @@ html.sun .co.k-thermal .co-line{stroke:#07121e}
 html.sun .co.k-thermal .co-dot{fill:#00b4d8;stroke:#07121e}
 .colegend.thermal .clr em.temp{color:#38e8ff;font-weight:800;font-style:normal}
 html.sun .colegend.thermal .clr em.temp{color:#005f73}
+
+
+/* ── Missing / Detached / Damaged Parts (RUS Inventory Defects) ── */
+.ivdef-box{margin:0 0 14px;padding:10px;border-radius:12px;border:1px solid rgba(255,77,77,.45);background:rgba(255,59,59,.08)}
+.ivdef-lbl{margin-top:0!important;color:#ff8a8a!important}
+.ivi.defect.sev-high{border-color:rgba(255,77,77,.75);background:rgba(255,59,59,.12)}
+.ivi.defect.sev-medium{border-color:rgba(255,176,32,.7);background:rgba(255,176,32,.11)}
+.tg.sev-high{background:#ff3b3b;color:#fff;font-weight:800;border-color:#ff3b3b}
+.tg.sev-medium{background:#ffb020;color:#0b1a33;font-weight:800;border-color:#ffb020}
+.tg.cond{background:rgba(255,255,255,.12);color:#fff;font-weight:700}
+.inv-def-banner{margin:12px 0 0;padding:10px 12px;border-radius:11px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.inv-def-banner.sev-high{border:1px solid rgba(255,77,77,.7);background:rgba(255,59,59,.15);color:#ffd2d2}
+.inv-def-banner.sev-high>b{color:#ff6b6b}
+.inv-def-banner.sev-medium{border:1px solid rgba(255,176,32,.7);background:rgba(255,176,32,.14);color:#ffe8b8}
+.inv-def-banner.sev-medium>b{color:#ffb020}
+.inv-def-banner small{opacity:.95;line-height:1.35}
+.co.k-defect .co-tag{stroke:#ff4d4d;fill:rgba(40,6,10,.92)}.co.k-defect .co-line{stroke:#ff4d4d}.co.k-defect .co-dot{fill:#ff4d4d;stroke:#fff;stroke-width:2}
+html.sun .ivdef-box{background:#fff0f0;border-color:#c62828}
+html.sun .ivdef-lbl{color:#b71c1c!important}
+html.sun .ivi.defect.sev-high{background:#ffe5e5;border-color:#c62828}
+html.sun .ivi.defect.sev-medium{background:#fff4db;border-color:#b26a00}
+html.sun .tg.cond{background:#e2e8f0;color:#07121e}
+html.sun .inv-def-banner.sev-high{background:#ffe5e5;border-color:#c62828;color:#7f1d1d}
+html.sun .inv-def-banner.sev-high>b{color:#b71c1c}
+html.sun .inv-def-banner.sev-medium{background:#fff4db;border-color:#b26a00;color:#663c00}
+html.sun .inv-def-banner.sev-medium>b{color:#8a5200}
+html.sun .co.k-defect .co-tag{fill:#ffe5e5;stroke:#b71c1c}
+html.sun .co.k-defect .co-line{stroke:#b71c1c}
+html.sun .co.k-defect .co-dot{fill:#d32f2f;stroke:#07121e}

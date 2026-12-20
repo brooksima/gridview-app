@@ -13,7 +13,7 @@ export interface Callout {
   letter?: string | null;
   /** Measured temperature in °F (thermal photo callouts) */
   temp_f?: number | null;
-  kind?: 'rus_unit' | 'wire' | 'splice' | 'thermal';
+  kind?: 'rus_unit' | 'wire' | 'splice' | 'thermal' | 'defect';
   suggested?: boolean;
 }
 export type CalloutLevel = 'full' | 'short' | 'num';

@@ -1,18 +1,19 @@
 // Supabase Edge Function: inventory-ai
 // AI-assisted system inventory for one pole: suggests RUS assembly units (the utility's RUS standard, see catalog.ts), conductor type by
-// color, and splice locations from the pole's drone photos. A person confirms or fixes every suggestion in the app.
+// color, splice locations, and missing/detached/broken/damaged parts checked against each RUS unit's required hardware.
+// A person confirms or fixes every suggestion in the app.
 //
 // Providers (pluggable): "mock" (free, deterministic demo suggestions) and "gemini" (Google Gemini API).
 // Secret: GEMINI_API_KEY (Supabase → Edge Functions → Secrets). Without it only the mock provider runs.
 // Cost controls live in public.ai_settings (owner-only): on/off, provider, model, monthly photo cap,
 // monthly $ budget, max photos per pole, per-company enable. Every call is logged in public.ai_usage.
 // The Demo company always uses the free mock provider unless the owner runs it with AI turned on for Demo.
-// Only the pole's photos tagged 0° and 180° (photos.angle_slot, see src/lib/angles.ts) are sent to the model.
+// Photos tagged 0° and 180° are prioritized for RUS unit labeling, with nadir/other visual angles included up to max_photos_per_pole for missing/damaged part checks.
 import postgres from 'npm:postgres@3.4.5';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { encodeBase64 } from 'jsr:@std/encoding@1.0.10/base64';
 import { catalogFor, normalizeCode } from './catalog.ts';
-import { labelPole, prices as labelerPrices, type LPhoto } from './labeler.ts';
+import { labelPole, prices as labelerPrices, type LDefect, type LPhoto } from './labeler.ts';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2 });
 const SB_URL = Deno.env.get('SUPABASE_URL')!;
@@ -34,13 +35,17 @@ const prices = labelerPrices;
 // Rough pre-call estimate per photo for two-pass labeling (Pass 1 whole photos + Pass 2 per-unit crops).
 const estPerPhoto = (model: string) => { const [i, o] = prices(model); return 4500 * i / 1e6 + 2500 * o / 1e6; };
 
-type Photo = { id: string; storage_path: string; thumb_path: string | null; is_thermal: boolean; gimbal_pitch: number | null; lat: number | null; lng: number | null; original_name: string | null; angle_slot: string | null };
-/** The only photo angles the inventory uses (keep in sync with INVENTORY_SLOTS in src/lib/angles.ts). */
+type Photo = { id: string; storage_path: string; thumb_path: string | null; is_thermal: boolean; gimbal_pitch: number | null; lat: number | null; lng: number | null; original_name: string | null; angle_slot: string | null; severity: string; issue: string | null };
+/** The primary photo angles used for callout anchors (keep in sync with INVENTORY_SLOTS in src/lib/angles.ts). */
 const INVENTORY_SLOTS = ['0', '180'];
+const DEFECT_CONDITIONS = new Set(['missing', 'detached', 'broken', 'damaged']);
+const SEV_RANK: Record<string, number> = { none: 0, low: 1, medium: 2, high: 3 };
+
 type Suggestion = {
   units: { code: string; confidence: number; photo?: number; reason?: string; points?: Pt[] }[];
   wire: { type: string; confidence: number; reason?: string; points?: Pt[] } | null;
   splices: { photo?: number; confidence: number; note?: string; x?: number; y?: number }[];
+  missing_or_damaged?: LDefect[];
   notes?: string;
 };
 type Usage = { input: number; output: number };
@@ -70,27 +75,11 @@ const mock: Provider = {
       : (h >> 8) % 7 === 1 && photos.length ? [{ photo: 1, confidence: .47, note: 'Possible automatic splice on the neutral (demo suggestion)' }] : [];
     return {
       s: { units: pick.map(([code, c]) => ({ code, confidence: c, photo: 1, reason: 'Demo suggestion (no AI used)' })),
-        wire: { type: wt, confidence: wc, reason: 'Demo suggestion (no AI used)' }, splices,
+        wire: { type: wt, confidence: wc, reason: 'Demo suggestion (no AI used)' }, splices, missing_or_damaged: [],
         notes: 'Demo suggestions from the free mock provider. These are examples, not a real AI reading of the photos.' },
       usage: { input: 0, output: 0 },
     };
   },
-};
-
-// ── Google Gemini provider
-const SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    units: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-      code: { type: 'STRING' }, confidence: { type: 'NUMBER' }, photo: { type: 'INTEGER' }, reason: { type: 'STRING' },
-      points: { type: 'ARRAY', items: { type: 'OBJECT', properties: { photo: { type: 'INTEGER' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' }, component: { type: 'STRING' }, letter: { type: 'STRING' } }, required: ['photo', 'x', 'y', 'component'] } },
-    }, required: ['code', 'confidence', 'points'] } },
-    wire: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: WIRE_TYPES }, confidence: { type: 'NUMBER' }, reason: { type: 'STRING' }, points: { type: 'ARRAY', items: { type: 'OBJECT', properties: { photo: { type: 'INTEGER' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' }, component: { type: 'STRING' }, letter: { type: 'STRING' } }, required: ['photo', 'x', 'y', 'component'] } }, }, required: ['type', 'confidence', 'points'] },
-    splices: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
-      photo: { type: 'INTEGER' }, confidence: { type: 'NUMBER' }, note: { type: 'STRING' }, x: { type: 'NUMBER' }, y: { type: 'NUMBER' } }, required: ['confidence'] } },
-    notes: { type: 'STRING' },
-  },
-  required: ['units', 'wire', 'splices'],
 };
 
 // The Gemini key: the Edge Function secret if set, otherwise Supabase Vault (ai_provider_key, service role only).
@@ -127,7 +116,7 @@ function gemini(model: string): Provider {
         wireTypes: WIRE_TYPES,
       });
       return {
-        s: { units: r.units, wire: r.wire, splices: r.splices, notes: r.notes },
+        s: { units: r.units, wire: r.wire, splices: r.splices, missing_or_damaged: r.missing_or_damaged, notes: r.notes },
         usage: r.usage,
         cost: r.cost,
       };
@@ -137,29 +126,31 @@ function gemini(model: string): Provider {
 const PROVIDERS: Record<string, (model: string) => Provider> = { mock: () => mock, gemini };
 
 function buildPrompt(catalog: string, catLabel: string, photos: Photo[], hints: string[]) {
-  const list = photos.map((p, i) => 'Photo ' + (i + 1) + ': ' + (p.is_thermal ? 'THERMAL (infrared)' : 'visual') + ', side view from the pole\'s ' + p.angle_slot + '° side' +
+  const list = photos.map((p, i) => 'Photo ' + (i + 1) + ': ' + (p.is_thermal ? 'THERMAL (infrared)' : 'visual') + ', ' +
+    (p.angle_slot === 'nadir' ? 'top-down (nadir) view' : 'side view from the pole\'s ' + (p.angle_slot ?? 'unknown') + '° side') +
     (p.angle_slot === '180' ? ' (the opposite side from the 0° view)' : '') + (p.gimbal_pitch != null ? ' (camera pitch ' + Math.round(p.gimbal_pitch) + '°)' : '')).join('\n');
   return [
     'You are helping a utility build a system inventory of one wood distribution pole from drone inspection photos.',
-    'All photos below show the SAME pole, from two opposite sides (0° and 180°). Identify:',
-    '1) The RUS construction assembly units on the pole, using ONLY codes from the catalog below (' + catLabel + '). Each catalog line is "codes: description"; pick the single code that matches, exactly as written. Include pole-top primary framing (single/double support, deadends, crossarm vs. narrow profile, pin vs. post insulators), neutral, guys, anchors (only if the anchor area is visible), transformers, arresters, cutouts, secondary/service, grounding (only if visible). Do not invent codes. Prefer the base code when a variant cannot be told apart.',
-    '2) The primary conductor type judged by color/appearance: ACSR (aluminum strands, often darker/duller with a steel core look), AAC or AAAC (bright, uniform aluminum), Copper (brown/green patina), Covered (tree wire with a black/gray jacket), or Unknown. Do NOT estimate wire size or diameter.',
-    '3) Splices on the conductors near this pole (compression or automatic splice sleeves on the span). If a photo is thermal, a splice that is warmer than the conductor next to it is notable; say so in the note.',
-    'Label EVERY visible component, the way RUS 1728F-804 construction drawings do (each part has its own leader and item letter). For each unit give "points": one entry per visible component in each photo, as {"photo": n, "x": 0..1, "y": 0..1, "component": plain name, "letter": RUS item letter} (x = fraction of the image width from the left, y = fraction of the height from the top), placed ON that part. Item letters: a pin insulator, ea post insulator, eb pole-top bracket, b pole-top pin, f crossarm pin, g crossarm, cu crossarm brace, cm spool insulator (neutral), bs upset bolt, ec offset neutral bracket, k suspension (deadend) insulator, n-d-ek double arming bolt, aa-ek eye nut, i-ek carriage bolt, j lag screw, c-d-ek machine bolt/washer/locknut, da insulated bracket. Three pin insulators = three points. Units outside 1728F-804 (guys, transformers, cutouts, arresters, secondary racks, services) use plain component names and an empty letter (e.g. "guy attachment", "transformer tank", "fused cutout"). Only small hardware (bolts, washers, locknuts) that is clearly visible. Never label what you cannot see. These are drawn as thin leader lines, so be precise.',
-    'For the wire also give "points": one per visible conductor type on a clear span, component like "primary conductor - bare aluminum", "neutral conductor", "secondary triplex", "guy wire". For each splice give "photo", "x", "y" on the splice sleeve if visible.',
-    'Give each item a confidence from 0 to 1 and the photo number that shows it best. Be conservative: if unsure, give low confidence rather than guessing high. If nothing is visible for a category, return an empty list.',
+    'All photos below show the SAME pole. Identify:',
+    '1) The RUS construction assembly units on the pole, using ONLY codes from the catalog below (' + catLabel + ').',
+    '2) The primary conductor type judged by color/appearance: ACSR, AAC, AAAC, Copper, Covered, or Unknown. Do NOT estimate wire size.',
+    '3) Splices on the conductors near this pole.',
+    '4) Missing, detached, broken, or damaged parts: for every RUS assembly identified on the pole, check its required parts against all photos and report anything missing, detached, hanging loose, or broken in missing_or_damaged.',
     '', 'Photos:', list,
     hints.length ? '\nPast corrections by this utility\'s crew (learn from these):\n' + hints.join('\n') : '',
     '', 'RUS unit catalog:', catalog,
-    '', 'Answer with JSON only: {"units":[{"code","confidence","photo","reason","points":[{"photo","x","y","component","letter"}]}],"wire":{"type","confidence","reason","points":[{"photo","x","y","component"}]},"splices":[{"photo","confidence","note","x","y"}],"notes"}',
   ].join('\n');
 }
 
 function pickPhotos(all: Photo[], max: number) {
-  // 0°/180° only (already filtered): one visual per side first, then any extra 0°/180° shots, up to the cap
-  const firstOf = (s: string) => all.find((p) => p.angle_slot === s && !p.is_thermal) ?? all.find((p) => p.angle_slot === s);
-  const head = INVENTORY_SLOTS.map(firstOf).filter((p): p is Photo => !!p);
-  return [...head, ...all.filter((p) => !head.includes(p))].slice(0, Math.max(1, max));
+  // Prioritize one 0° visual and one 180° visual first, then nadir visual, then 90°/270° visual, then remaining angles up to cap.
+  const firstVisual = (s: string) => all.find((p) => p.angle_slot === s && !p.is_thermal) ?? all.find((p) => p.angle_slot === s);
+  const head = ['0', '180', 'nadir', '90', '270']
+    .map(firstVisual)
+    .filter((p, idx, arr): p is Photo => !!p && arr.indexOf(p) === idx);
+  const rest = all.filter((p) => !head.includes(p) && !p.is_thermal);
+  const thermals = all.filter((p) => !head.includes(p) && p.is_thermal);
+  return [...head, ...rest, ...thermals].slice(0, Math.max(1, max));
 }
 
 Deno.serve(async (req) => {
@@ -209,15 +200,15 @@ Deno.serve(async (req) => {
 
   // Hand-made sample labels on public demo poles stay put: the free demo mode must not replace them with mock examples.
   if (provider.name === 'mock' && pole.ai_provider === 'sample') {
-    return json({ ok: true, provider: 'mock', model: mock.model, photos: 0, cost_usd: 0, added: 0, points: 0, dropped: [], kept_sample: true });
+    return json({ ok: true, provider: 'mock', model: mock.model, photos: 0, cost_usd: 0, added: 0, points: 0, defects: 0, auto_flagged: false, dropped: [], kept_sample: true });
   }
 
-  // Only the pole's 0° and 180° photos: those are the two views the inventory is built from.
-  const photosAll = await sql<Photo[]>`select id, storage_path, thumb_path, is_thermal, gimbal_pitch, lat, lng, original_name, angle_slot
+  // Fetch all photos on the pole (0°/180° required for RUS inventory; nadir & other visual angles also sent up to cap for defect checks).
+  const photosAll = await sql<Photo[]>`select id, storage_path, thumb_path, is_thermal, gimbal_pitch, lat, lng, original_name, angle_slot, severity::text as severity, issue
     from public.photos where id = any(${pole.photo_ids}::uuid[]) and company_id = ${pole.company_id}
-     and angle_slot = any(${INVENTORY_SLOTS}::text[])
-     order by (angle_slot = '0') desc, is_thermal, taken_at nulls last, created_at`;
-  if (!photosAll.length) return fail('This pole has no photo tagged 0° or 180° yet. Set the angle on its side photos first.');
+     order by (angle_slot = '0') desc, (angle_slot = '180') desc, (angle_slot = 'nadir') desc, is_thermal, taken_at nulls last, created_at`;
+  const hasPrimaryAngle = photosAll.some((p) => INVENTORY_SLOTS.includes(String(p.angle_slot)));
+  if (!hasPrimaryAngle) return fail('This pole has no photo tagged 0° or 180° yet. Set the angle on its side photos first.');
   const photos = pickPhotos(photosAll, cfg.max_photos_per_pole);
 
   // Budget check + reservation (serialized so two runs can't both squeeze under the cap).
@@ -281,26 +272,56 @@ Deno.serve(async (req) => {
       else prev.points = pts;
     }
     const wire = s.wire && WIRE_TYPES.includes(s.wire.type) ? s.wire : null;
+    const defects: LDefect[] = (s.missing_or_damaged ?? []).filter((d) =>
+      d && typeof d.part === 'string' && d.part.trim() && DEFECT_CONDITIONS.has(d.condition) &&
+      (d.severity === 'high' || d.severity === 'medium') && typeof d.summary === 'string' && d.summary.trim() &&
+      clamp(d.confidence) >= 0.45
+    );
 
-    let added = 0, pointsAdded = 0;
+    let added = 0, pointsAdded = 0, defectsAdded = 0, autoFlagged = false;
     await sql.begin(async (tx) => {
       await tx`delete from public.inventory_items where pole_id = ${pole.id} and source = 'ai' and status = 'suggested'`;
       const kept = await tx`select kind, value from public.inventory_items where pole_id = ${pole.id} and status <> 'rejected'`;
       const have = new Set(kept.map((k) => k.kind + ':' + k.value));
-      const rows: { kind: string; value: string; conf: number; photo: string | null; note: string | null; lat: number | null; lng: number | null; splice?: { photo?: number; x?: number; y?: number } }[] = [];
+      const rows: {
+        kind: string; value: string; conf: number; photo: string | null; note: string | null;
+        lat: number | null; lng: number | null;
+        defect_condition?: string | null; defect_severity?: string | null;
+        splice?: { photo?: number; x?: number; y?: number };
+        defect?: LDefect;
+      }[] = [];
       for (const x of units.values()) if (!have.has('rus_unit:' + x.code)) rows.push({ kind: 'rus_unit', value: x.code, conf: x.confidence, photo: photoAt(x.photo)?.id ?? null, note: x.reason ?? null, lat: null, lng: null });
       if (wire && !kept.some((k) => k.kind === 'wire')) rows.push({ kind: 'wire', value: wire.type, conf: clamp(wire.confidence), photo: null, note: wire.reason ?? null, lat: null, lng: null });
       for (const x of s.splices ?? []) {
         const ph = photoAt(x.photo);
         rows.push({ kind: 'splice', value: 'Splice', conf: clamp(x.confidence), photo: ph?.id ?? null, note: x.note ?? null, lat: ph?.lat ?? pole.lat, lng: ph?.lng ?? pole.lng, splice: x });
       }
+      for (const d of defects) {
+        if (have.has('defect:' + d.part.trim())) continue;
+        const ph = photoAt(d.photo);
+        rows.push({
+          kind: 'defect',
+          value: d.part.trim().slice(0, 80),
+          conf: clamp(d.confidence),
+          photo: ph?.id ?? null,
+          note: d.summary.trim().slice(0, 240),
+          lat: ph?.lat ?? pole.lat,
+          lng: ph?.lng ?? pole.lng,
+          defect_condition: d.condition,
+          defect_severity: d.severity,
+          defect: d,
+        });
+      }
       for (const r of rows) {
-        const [ins] = await tx`insert into public.inventory_items (pole_id, company_id, kind, value, ai_value, ai_confidence, source, status, photo_id, lat, lng, note)
+        const [ins] = await tx`insert into public.inventory_items (pole_id, company_id, kind, value, ai_value, ai_confidence, source, status, photo_id, lat, lng, note, defect_condition, defect_severity)
           values (${pole.id}, ${pole.company_id}, ${r.kind}::public.inventory_kind, ${r.value}, ${r.value}, ${r.conf}, 'ai', 'suggested',
-                  ${r.photo}, ${r.lat}, ${r.lng}, ${r.note}) returning id`;
+                  ${r.photo}, ${r.lat}, ${r.lng}, ${r.note}, ${r.defect_condition ?? null}, ${r.defect_severity ?? null}::public.severity) returning id`;
+        if (r.kind === 'defect') defectsAdded++;
         // Label points (AI suggestions until a person confirms or moves them), one per visible component, 0°/180° photos only.
         const pts: Pt[] = r.kind === 'rus_unit' ? (units.get(r.value)?.points ?? [])
           : r.kind === 'wire' ? (Array.isArray(wire?.points) ? wire!.points : [])
+          : r.kind === 'defect' ? (r.defect && Number.isFinite(Number(r.defect.x)) && Number.isFinite(Number(r.defect.y))
+              ? [{ photo: r.defect.photo, x: r.defect.x, y: r.defect.y, component: r.value + ' (' + r.defect.condition + ')' }] : [])
           : (r.splice && Number.isFinite(Number(r.splice.x)) ? [{ photo: r.splice.photo, x: r.splice.x, y: r.splice.y, component: 'splice' }] : []);
         const seen = new Set<string>();
         for (const pt of pts.slice(0, 40)) {
@@ -318,6 +339,44 @@ Deno.serve(async (req) => {
           pointsAdded++;
         }
       }
+
+      // Auto-flag the pole on the map when missing/detached/damaged parts are detected.
+      // Only strictly upgrades severity (never downgrades high -> medium/none, never overwrites an existing high issue).
+      if (defects.length > 0) {
+        const sorted = [...defects].sort((a, b) => (a.severity === b.severity ? b.confidence - a.confidence : a.severity === 'high' ? -1 : 1));
+        const top = sorted[0];
+        const newSev = top.severity;
+        const newRank = SEV_RANK[newSev] ?? 2;
+        const issueSummary = sorted.slice(0, 2).map((d) => d.summary.trim()).join('; ').slice(0, 240);
+        const targetPhoto = photoAt(top.photo)
+          ?? photosAll.find((p) => p.angle_slot === 'nadir' && !p.is_thermal)
+          ?? photosAll.find((p) => p.angle_slot === '0' && !p.is_thermal)
+          ?? photos[0];
+        if (targetPhoto) {
+          const updated = await tx`
+            update public.photos
+            set
+              severity = ${newSev}::public.severity,
+              issue = case
+                when severity = 'high'::public.severity and issue is not null and btrim(issue) <> '' then issue
+                else ${issueSummary}
+              end
+            where id = ${targetPhoto.id}
+              and company_id = ${pole.company_id}
+              and (
+                case severity
+                  when 'none' then 0
+                  when 'low' then 1
+                  when 'medium' then 2
+                  when 'high' then 3
+                  else 0
+                end
+              ) < ${newRank}
+            returning id`;
+          if (updated.length > 0) autoFlagged = true;
+        }
+      }
+
       added = rows.length;
       const notes = [s.notes, dropped.length ? 'Ignored codes not in the RUS list: ' + dropped.join(', ') : ''].filter(Boolean).join(' ').slice(0, 1000) || null;
       await tx`update public.inventory_poles set ai_provider = ${provider.name}, ai_model = ${provider.model}, ai_run_at = now(), ai_notes = ${notes},
@@ -326,7 +385,7 @@ Deno.serve(async (req) => {
     const [pi, po] = prices(provider.model);
     const cost = provider.name === 'mock' ? 0 : (runCost ?? (usage.input * pi + usage.output * po) / 1e6);
     await sql`update public.ai_usage set status = 'ok', input_tokens = ${usage.input}, output_tokens = ${usage.output}, cost_usd = ${cost} where id = ${usageId}`;
-    return json({ ok: true, provider: provider.name, model: provider.model, photos: photos.length, cost_usd: cost, added, points: pointsAdded, dropped });
+    return json({ ok: true, provider: provider.name, model: provider.model, photos: photos.length, cost_usd: cost, added, points: pointsAdded, defects: defectsAdded, auto_flagged: autoFlagged, dropped });
   } catch (e) {
     const usage = (e as { usage?: Usage }).usage;
     const [pi, po] = prices(provider.model);

@@ -18,7 +18,7 @@ import UnitPicker from './UnitPicker';
 
 type Props = {
   db: SupabaseClient; profile: Profile; pole: Pole; company: string; inv: InvPole | null; items: InvItem[]; anchors?: InvAnchor[];
-  canEdit: boolean; demo?: boolean; onClose: () => void; onChanged: (pole: InvPole | null, items: InvItem[], anchors?: InvAnchor[]) => void;
+  canEdit: boolean; demo?: boolean; onClose: () => void; onChanged: (pole: InvPole | null, items: InvItem[], anchors?: InvAnchor[], refreshPhotos?: boolean) => void;
 };
 
 type Placing = { itemId: string; anchorId?: string; part?: Part; tempF?: number | null };
@@ -59,15 +59,15 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const photoById = useMemo(() => new Map(pole.photos.map((p) => [p.id, p])), [pole]);
   const thumb = (p?: Photo | null) => (p ? urls[p.thumb_path ?? p.storage_path] : undefined);
 
-  const publish = (np: InvPole | null, ni: InvItem[], na: InvAnchor[]) => { setInv(np); setItems(ni); setAnchors(na); onChanged(np, ni, na); };
-  const reload = async (pid: string) => {
+  const publish = (np: InvPole | null, ni: InvItem[], na: InvAnchor[], refreshPhotos = false) => { setInv(np); setItems(ni); setAnchors(na); onChanged(np, ni, na, refreshPhotos); };
+  const reload = async (pid: string, refreshPhotos = false) => {
     const [{ data: p }, { data: its }] = await Promise.all([
       db.from('inventory_poles').select('*').eq('id', pid).maybeSingle(),
       db.from('inventory_items').select('*').eq('pole_id', pid).order('created_at'),
     ]);
     const ni = (its ?? []) as InvItem[];
     const { data: an } = ni.length ? await db.from('inventory_anchors').select('*').in('item_id', ni.map((i) => i.id)) : { data: [] };
-    publish((p as InvPole) ?? null, ni, (an ?? []) as InvAnchor[]);
+    publish((p as InvPole) ?? null, ni, (an ?? []) as InvAnchor[], refreshPhotos);
   };
   // Label points: the owner, or the pilot who uploaded that photo, may place or move them.
   const canPoint = (ph: Photo) => canEdit && (profile.role === 'owner' || ph.pilot_id === profile.id);
@@ -103,7 +103,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const placeOn = (ph: Photo) => (place && canPoint(ph) ? (x: number, y: number) => putPoint(place, ph, x, y) : undefined);
   const activeOn = (ph: Photo) => (place ? (place.anchorId ? [place.anchorId] : anchors.filter((a) => a.item_id === place.itemId && a.photo_id === ph.id).map((a) => a.id)) : null);
   const placeName = (pl: Placing | null) => { if (!pl) return ''; const it = items.find((i) => i.id === pl.itemId); const a = pl.anchorId ? anchors.find((z) => z.id === pl.anchorId) : null;
-    const nm = pl.part?.name ?? a?.component ?? null; return (it ? (it.kind === 'rus_unit' ? it.value : it.kind === 'wire' ? 'wire' : 'splice') : '') + (nm ? ' · ' + nm : ''); };
+    const nm = pl.part?.name ?? a?.component ?? null; return (it ? (it.kind === 'rus_unit' ? it.value : it.kind === 'wire' ? 'wire' : it.kind === 'defect' ? it.value : 'splice') : '') + (nm ? ' · ' + nm : ''); };
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setErr(''); setMsg('');
     try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
@@ -113,9 +113,10 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const getAi = () => run('ai', async () => {
     const p = await ensureInvPole(pole); // refreshes the pole's photo list, so newly tagged 0°/180° photos are included
     const r = await aiSuggest(p.id);
-    await reload(p.id);
+    await reload(p.id, Boolean(r.auto_flagged));
+    const defMsg = r.defects ? ' Flagged ' + r.defects + ' missing/damaged part' + (r.defects === 1 ? '' : 's') + (r.auto_flagged ? ' and updated the pole on the map.' : '.') : '';
     setMsg(r.kept_sample ? 'This demo pole keeps its sample labels (free demo mode, no AI used).' : r.provider === 'mock' ? 'Demo suggestions added (free demo mode, no AI used).'
-      : 'AI looked at ' + r.photos + ' photo' + (r.photos === 1 ? '' : 's') + ' (about $' + r.cost_usd.toFixed(4) + ').' + (r.points ? ' It also pointed to ' + r.points + ' part' + (r.points === 1 ? '' : 's') + ' on the photos.' : '') + ' Check each item below.');
+      : 'AI looked at ' + r.photos + ' photo' + (r.photos === 1 ? '' : 's') + ' (about $' + r.cost_usd.toFixed(4) + ').' + (r.points ? ' It also pointed to ' + r.points + ' part' + (r.points === 1 ? '' : 's') + ' on the photos.' : '') + defMsg + ' Check each item below.');
   });
   const setStatus = (it: InvItem, status: InvItem['status']) => run('i' + it.id, async () => {
     const { error } = await supabase.from('inventory_items').update({ status }).eq('id', it.id);
@@ -173,6 +174,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const rejectedUnits = items.filter((i) => i.kind === 'rus_unit' && i.status === 'rejected');
   const wire = items.find((i) => i.kind === 'wire' && i.status !== 'rejected');
   const splices = items.filter((i) => i.kind === 'splice' && visible(i));
+  const defects = items.filter((i) => i.kind === 'defect' && visible(i)).sort((a, b) => ((a.defect_severity === 'high' ? 0 : 1) - (b.defect_severity === 'high' ? 0 : 1)));
   const waiting = items.filter((i) => i.status === 'suggested').length;
   const st = inv?.status ?? 'draft';
   const isDemoCo = pole.company_id === DEMO_COMPANY_ID;
@@ -180,23 +182,28 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
   const ItemCard = ({ it, title, desc }: { it: InvItem; title: string; desc: string }) => {
     const ph = it.photo_id ? photoById.get(it.photo_id) : undefined;
     const b = busy === 'i' + it.id;
-    return <div className={'ivi ' + it.status}>
+    const isDef = it.kind === 'defect';
+    const defSev = isDef ? (it.defect_severity === 'high' ? 'high' : 'medium') : '';
+    const condLabel = it.defect_condition ? it.defect_condition.charAt(0).toUpperCase() + it.defect_condition.slice(1) : 'Missing';
+    return <div className={'ivi ' + it.status + (isDef ? ' defect sev-' + defSev : '')}>
       <div className="ivh">
         {ph && thumb(ph) ? <button className="ivt" onClick={() => setBig(ph)} aria-label="See photo"><img src={thumb(ph)} alt="" /></button> : null}
         <div className="ivm"><b>{title}</b>{desc && <small>{desc}</small>}
           <span className="ivtags">
+            {isDef && <i className={'tg sev-' + defSev}>{defSev === 'high' ? 'HIGH' : 'MEDIUM'}</i>}
+            {isDef && <i className="tg cond">{condLabel}</i>}
             {it.status === 'confirmed' ? <i className="tg ok">✓ Confirmed</i> : <i className="tg sug">AI suggestion</i>}
             {it.ai_confidence != null && it.status !== 'confirmed' && <i className={'tg ' + confClass(it.ai_confidence)}>{confLabel(it.ai_confidence)} · {Math.round(it.ai_confidence * 100)}%</i>}
             {it.source === 'ai' && it.ai_value && it.ai_value !== it.value && <i className="tg">AI said {it.ai_value}</i>}
             {it.source === 'human' && <i className="tg">Added by crew</i>}
           </span>
-          {it.note && it.kind === 'splice' && <small className="ivnote">{it.note}</small>}
+          {it.note && (it.kind === 'splice' || it.kind === 'defect') && <small className="ivnote">{it.note}</small>}
         </div>
       </div>
       {canPoint(cur) && it.status !== 'rejected' && (() => {
         const mine = anchors.filter((z) => z.item_id === it.id && z.photo_id === cur.id);
         const pb = busy === 'pt';
-        const parts = cur.is_thermal ? THERMAL_PARTS : partsFor(it.value, it.kind);
+        const parts = cur.is_thermal ? THERMAL_PARTS : it.kind === 'defect' ? [] : partsFor(it.value, it.kind);
         const isMine = place?.itemId === it.id;
         return <div className="ivb sm ivpt">
           {mine.length > 0 && <div className="ivpts">{mine.map((a) => <div className="ivptrow" key={a.id}>
@@ -278,6 +285,11 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
       {err && <div className="aerr" role="alert">{err}</div>}
       {msg && <div className="okmsg" role="status">{msg}</div>}
       {!canEdit && !demo && waiting > 0 && <p className="sub">{waiting} item{waiting === 1 ? ' is' : 's are'} waiting for the crew to check.</p>}
+
+      {defects.length > 0 && <div className="ivdef-box" role="region" aria-label="Missing or detached parts">
+        <div className="lbl ivdef-lbl">⚠ Missing / Detached Parts <span>{defects.length} flagged</span></div>
+        {defects.map((it) => <ItemCard key={it.id} it={it} title={it.value} desc="" />)}
+      </div>}
 
       <div className="lbl">RUS units</div>
       {unitItems.length === 0 && <p className="sub">{canEdit ? 'No units yet. Get AI suggestions or add one.' : 'No units recorded yet.'}</p>}

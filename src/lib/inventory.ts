@@ -6,7 +6,9 @@ import type { Pole } from './poles';
 import { POLE_RADIUS_M, isNadir } from './poles';
 
 export type InvStatus = 'draft' | 'suggested' | 'confirmed';
-export type InvKind = 'rus_unit' | 'wire' | 'splice';
+export type InvKind = 'rus_unit' | 'wire' | 'splice' | 'defect';
+export type DefectCondition = 'missing' | 'detached' | 'broken' | 'damaged';
+export type DefectSeverity = 'none' | 'low' | 'medium' | 'high';
 export type ItemStatus = 'suggested' | 'confirmed' | 'rejected';
 
 export interface InvPole {
@@ -17,6 +19,7 @@ export interface InvPole {
 export interface InvItem {
   id: string; pole_id: string; company_id: string; kind: InvKind; value: string; ai_value: string | null; ai_confidence: number | null;
   source: 'ai' | 'human'; status: ItemStatus; photo_id: string | null; lat: number | null; lng: number | null; note: string | null;
+  defect_condition?: DefectCondition | null; defect_severity?: DefectSeverity | null;
   reviewed_by: string | null; reviewed_at: string | null; created_at: string;
 }
 /** Where an inventory item (RUS unit) sits on one 0°/180° photo: x,y are 0..1 of the image width/height from the top-left. */
@@ -160,7 +163,7 @@ async function callFn<T>(body: Record<string, unknown>): Promise<T> {
 }
 export const aiStatus = () => callFn<AiStatus>({ action: 'status' });
 export const aiSuggest = (poleId: string) =>
-  callFn<{ ok: boolean; provider: string; model: string; photos: number; cost_usd: number; added: number; points?: number; dropped: string[]; kept_sample?: boolean }>({ action: 'suggest', pole_id: poleId });
+  callFn<{ ok: boolean; provider: string; model: string; photos: number; cost_usd: number; added: number; points?: number; defects?: number; auto_flagged?: boolean; dropped: string[]; kept_sample?: boolean }>({ action: 'suggest', pole_id: poleId });
 
 export const poleLabel = (p: Pick<InvPole, 'id' | 'label'>) => p.label || 'GV-' + p.id.replace(/-/g, '').slice(0, 6).toUpperCase();
 export const confLabel = (c: number | null) => (c == null ? '' : c >= 0.8 ? 'High' : c >= 0.6 ? 'Medium' : 'Low');
@@ -201,13 +204,14 @@ export async function buildExport(db: SupabaseClient, companies: Company[], opts
   const fmt = (s: string | null) => (s ? new Date(s).toLocaleString('en-US', { timeZone: 'America/Detroit', dateStyle: 'medium', timeStyle: 'short' }) : '');
   const pct = (c: number | null) => (c == null ? '' : Math.round(c * 100) + '%');
 
-  const poleRows: (string | number)[][] = []; const unitRows: (string | number)[][] = []; const spliceRows: (string | number)[][] = []; const photoRows: string[][] = [];
+  const poleRows: (string | number)[][] = []; const unitRows: (string | number)[][] = []; const spliceRows: (string | number)[][] = []; const defectRows: (string | number)[][] = []; const photoRows: string[][] = [];
   for (const p of poles) {
     const its = byPole.get(p.id) ?? [];
     const keep = (i: InvItem) => !opts.onlyConfirmed || i.status === 'confirmed';
     const units = its.filter((i) => i.kind === 'rus_unit' && keep(i));
     const wire = its.find((i) => i.kind === 'wire' && keep(i));
     const splices = its.filter((i) => i.kind === 'splice' && keep(i));
+    const defects = its.filter((i) => i.kind === 'defect' && keep(i));
     const phs = p.photo_ids.map((id) => photos.get(id)).filter((x): x is Photo => !!x);
     const id = poleLabel(p);
     const who = p.status !== 'confirmed' ? '' : p.confirmed_by ? names[p.confirmed_by] || 'GridView crew' : p.public_demo ? 'Sample data' : 'GridView crew';
@@ -221,15 +225,20 @@ export async function buildExport(db: SupabaseClient, companies: Company[], opts
       const ph = s.photo_id ? photos.get(s.photo_id) : undefined;
       spliceRows.push([id, +(s.lat ?? p.lat).toFixed(6), +(s.lng ?? p.lng).toFixed(6), s.status === 'confirmed' ? 'Confirmed' : 'AI suggestion', pct(s.ai_confidence), s.note ?? '', ph ? (ph.is_thermal ? 'Thermal' : 'Visual') : '', ph ? links.get(ph.storage_path) ?? '' : '']);
     }
+    for (const d of defects) {
+      const ph = d.photo_id ? photos.get(d.photo_id) : undefined;
+      defectRows.push([id, d.value, d.defect_condition ?? 'missing', (d.defect_severity ?? 'medium').toUpperCase(), d.status === 'confirmed' ? 'Confirmed' : 'AI suggestion', d.note ?? '', ph ? links.get(ph.storage_path) ?? '' : '']);
+    }
     for (const ph of phs) photoRows.push([id, ph.original_name ?? '', viewName(ph), fmt(ph.taken_at), links.get(ph.storage_path) ?? '']);
   }
   const H = {
     poles: ['Pole ID', 'Utility', 'Circuit', 'Territory', 'Latitude', 'Longitude', 'RUS units', 'Wire type', 'Wire confidence', 'Splices', 'Splice locations', 'Status', 'Confirmed by', 'Confirmed at (Eastern)', 'Photos', 'Photo links (7 days)'],
     units: ['Pole ID', 'RUS unit', 'Status', 'AI confidence', 'Source'],
     splices: ['Pole ID', 'Latitude', 'Longitude', 'Status', 'AI confidence', 'Note', 'Photo type', 'Photo link (7 days)'],
+    defects: ['Pole ID', 'Part', 'Condition', 'Severity', 'Status', 'Note', 'Photo link (7 days)'],
     photos: ['Pole ID', 'File', 'View', 'Taken (Eastern)', 'Link (7 days)'],
   };
-  return { H, poleRows, unitRows, spliceRows, photoRows, count: poles.length };
+  return { H, poleRows, unitRows, spliceRows, defectRows, photoRows, count: poles.length };
 }
 
 const csvCell = (v: string | number) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -258,6 +267,7 @@ export async function toXlsx(x: Awaited<ReturnType<typeof buildExport>>) {
   return writeXlsxFile([
     sheet('Poles', x.H.poles, x.poleRows, [12, 22, 12, 14, 12, 12, 28, 10, 12, 8, 26, 13, 18, 20, 8, 60]),
     sheet('RUS units', x.H.units, x.unitRows, [12, 12, 14, 13, 14]),
+    sheet('Missing & Damaged', x.H.defects, x.defectRows, [12, 22, 12, 10, 14, 50, 60]),
     sheet('Splices', x.H.splices, x.spliceRows, [12, 12, 12, 14, 13, 50, 10, 60]),
     sheet('Photos', x.H.photos, x.photoRows, [12, 34, 11, 20, 60]),
   ]).toBlob();
@@ -268,8 +278,8 @@ const viewName = (ph: Photo) => { const s = slotOf(ph); return s === 'nadir' ? '
 /** One label on a photo: the unit's code plus the part this point is on (wire and splices included). */
 export function toCallout(a: InvAnchor, it: InvItem) {
   const temp_f = a.temp_f != null ? Number(a.temp_f) : null;
-  const kind = temp_f != null ? 'thermal' as const : it.kind === 'wire' ? 'wire' as const : it.kind === 'splice' ? 'splice' as const : 'rus_unit' as const;
-  const code = kind === 'wire' ? 'Wire' : kind === 'splice' ? 'Splice' : it.value;
-  const component = a.component ?? (kind === 'wire' ? wireLabel(it.value) : kind === 'splice' ? 'splice' : null);
+  const kind = temp_f != null ? 'thermal' as const : it.kind === 'wire' ? 'wire' as const : it.kind === 'splice' ? 'splice' as const : it.kind === 'defect' ? 'defect' as const : 'rus_unit' as const;
+  const code = kind === 'wire' ? 'Wire' : kind === 'splice' ? 'Splice' : kind === 'defect' ? 'Missing / Damaged' : it.value;
+  const component = a.component ?? (kind === 'wire' ? wireLabel(it.value) : kind === 'splice' ? 'splice' : kind === 'defect' ? it.value : null);
   return { id: a.id, x: a.x, y: a.y, code, component, letter: a.item_letter, temp_f, kind, suggested: it.status !== 'confirmed' || a.status !== 'confirmed' };
 }
