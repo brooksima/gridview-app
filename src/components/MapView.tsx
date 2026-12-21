@@ -17,6 +17,7 @@ import { toCallout } from '../lib/inventory';
 import PhotoLightbox from './PhotoLightbox';
 import { slotOf, poleChecklist, missingText, INVENTORY_SLOTS, SLOTS, SLOT_LABEL, type Checklist, type Slot } from '../lib/angles';
 import AngleChecklist from './AngleChecklist';
+import FlightPlanExport from './FlightPlanExport';
 
 const PAGE = 1000;
 const MAX_ROWS = 20000;
@@ -228,6 +229,10 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       <div className="res">{loading ? 'Loading photos…' : err ? <span style={{ color: '#ff8a8a' }}>{err}</span>
         : <><b>{filtered.length}</b> photos{filtered.length !== photos.length ? ` (of ${photos.length})` : ''} · <b>{st.poles}</b> pole{st.poles === 1 ? '' : 's'}</>}</div>
     </div>
+    {(staff || demo) && !loading && visible.length > 0 && <div className="djifp-map">
+      <FlightPlanExport compact poles={visible.map(({ pole }) => ({ lat: pole.lat, lng: pole.lng }))}
+        name={[fCir, fTerr].filter(Boolean).join(' ') || (fCo ? coName(fCo) : 'Visible poles')} />
+    </div>}
     <div className="stats">
       <div><b>{st.poles}</b><small>Poles</small></div>
       <div><b style={{ color: SEV_COLOR.medium }}>{st.issues}</b><small>Issues</small></div>
@@ -237,6 +242,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     {!loading && !err && photos.length === 0 && <div className="hint">{demo ? 'Demo data is unavailable right now — please try again shortly.' : staff ? 'No photos yet — use Upload to add some.' : 'No inspection photos yet.'}</div>}
     <Sheet db={db} pole={selPole} photo={sel} onPick={setSelId} onClose={() => setSelId(null)} company={sel ? coName(sel.company_id) : ''} pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
       canEdit={!demo && !!sel && canEditPhoto(profile, sel)} onEdit={() => setEditing(sel)}
+      flightPlan={(staff || demo) && selPole ? { lat: selPole.lat, lng: selPole.lng, label: [selPole.photos.find((p) => p.circuit)?.circuit, selPole.photos.find((p) => p.territory)?.territory].filter(Boolean).join(' ') || 'Pole' } : null}
       inventory={invAllowed && onCalloutPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
       defects={selInv ? inv.items.filter((i) => i.pole_id === selInv.id && i.kind === 'defect' && i.status !== 'rejected' && (staff || demo || i.status === 'confirmed')) : []}
       invHint={invAllowed && !onInvPhoto ? { target: invTarget, onGo: () => invTarget && setSelId(invTarget.id) } : null}
@@ -295,13 +301,13 @@ function uniq(v: (string | null)[]) {
   return [...new Set(v.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
-function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, defects = [], invHint, angles, onSlot, callouts }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
+function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted, inventory, defects = [], invHint, angles, onSlot, callouts, flightPlan }: { db: SupabaseClient; pole: Pole | null; photo: Photo | null;
   callouts: Callout[];
   defects?: InvItem[];
   invHint: { target: Photo | null; onGo: () => void } | null; angles: Checklist | null; onSlot: ((slot: Slot | null) => Promise<void>) | null;
   onPick: (id: string) => void; onClose: () => void; company: string; pilot: string;
   canEdit: boolean; onEdit: () => void; onDeleted: (id: string) => void;
-  inventory: { label: string; status: string; open: () => void } | null }) {
+  inventory: { label: string; status: string; open: () => void } | null; flightPlan?: { lat: number; lng: number; label: string } | null }) {
   const [urls, setUrls] = useState<Record<string, string>>({}); // storage path -> signed URL (cached per session)
   const urlsRef = useRef(urls); urlsRef.current = urls;
   const [fullOk, setFullOk] = useState<string | null>(null);   // id whose full-res image finished loading
@@ -425,6 +431,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
       {invHint && <div className="invhint">📋 Pole inventory is on this pole's <b>0°</b> and <b>180°</b> photos.
         {invHint.target ? <button className="btn s" onClick={invHint.onGo}>Go to the {SLOT_LABEL[slotOf(invHint.target) as Slot]} photo</button>
           : <span> {onSlot ? 'Set one photo here as 0° or 180° (Set angle above) to use it.' : 'None of the photos here is tagged 0° or 180° yet.'}</span>}</div>}
+      {flightPlan && pole && <FlightPlanExport poles={[{ lat: flightPlan.lat, lng: flightPlan.lng }]} name={flightPlan.label} />}
       {lbOpen && <PhotoLightbox url={full} thumb={thumb} title={slotText(slotOf(photo)) + (n > 1 ? ' · photo ' + (idx + 1) + ' of ' + n : '')}
         callouts={callouts} onClose={() => setLbOpen(false)} />}
       {canEdit && !confirmDel && <div className="btns">
