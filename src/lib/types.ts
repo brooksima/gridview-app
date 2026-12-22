@@ -26,7 +26,8 @@ export const DEMO_COMPANY_ID = '8b3990cb-168e-48af-b62e-2b481da4ad7f';
 export const SIGNUP_COMPANIES = ['DTE Energy', 'Consumers Energy', 'Toledo Edison (FirstEnergy)', 'Hancock-Wood Electric Co-op', 'Other'];
 
 export const SEV_COLOR: Record<Severity, string> = { high: '#ff3b3b', medium: '#ff7a1a', low: '#ffd23f', none: '#4f9fd1' };
-export const SEV_LABEL: Record<Severity, string> = { high: 'High', medium: 'Medium', low: 'Low', none: 'None' };
+/** Display labels: ANSI/NETA MTS Table 100.18 priorities (see lib/neta.ts). Stored keys are unchanged. */
+export const SEV_LABEL: Record<Severity, string> = { high: 'NETA P1', medium: 'NETA P2', low: 'NETA P3', none: 'NETA P4' };
 export const SEV_RANK: Record<Severity, number> = { none: 0, low: 1, medium: 2, high: 3 };
 
 export const ISSUE_PRESETS: { issue: string; severity: Severity }[] = [

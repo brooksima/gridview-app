@@ -6,6 +6,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabase, BUCKET } from '../lib/supabase';
 import type { Company, Photo, Profile, Severity } from '../lib/types';
 import { SEV_COLOR, SEV_LABEL, SEV_RANK } from '../lib/types';
+import { NETA_DESC, NETA_ORDER, NETA_PICK, NETA_SHORT } from '../lib/neta';
+import NetaDeltaReadout from './NetaDeltaReadout';
 import { fmtTime } from '../lib/media';
 import { canEditPhoto, deletePhoto } from '../lib/tags';
 import EditPhoto from './EditPhoto';
@@ -168,7 +170,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     const markers = visible.map(({ pole, hits }) => {
       const sev = hits.reduce<Severity>((w, p) => (SEV_RANK[p.severity] > SEV_RANK[w] ? p.severity : w), 'none');
       const m = L.marker([pole.lat, pole.lng], {
-        sev, title: 'Pole · ' + SEV_LABEL[sev], alt: 'Pole · ' + SEV_LABEL[sev],
+        sev, title: 'Pole · ' + NETA_PICK[sev], alt: 'Pole · ' + NETA_PICK[sev],
         icon: L.divIcon({ className: '', iconSize: [48, 56], iconAnchor: [24, 54],
           html: '<div class="pole' + (selPoleRef.current === pole.id ? ' on' : '') + '" data-pole="' + pole.id + '" data-sev="' + sev + '">' + poleSvg(SEV_COLOR[sev], 30, 44) + invBadge(invOf.get(pole.id)) + (staff ? angBadge(angOf.get(pole.id)) : '') + '</div>' }),
         zIndexOffset: selPoleRef.current === pole.id ? 1000 : 0,
@@ -221,8 +223,8 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
           <option value="">All territories</option>{terrOpts.map((v) => <option key={v}>{v}</option>)}</select>
         <select className={'fsel' + (fCir ? ' act' : '')} value={fCir} onChange={(e) => setFCir(e.target.value)} aria-label="Circuit">
           <option value="">All circuits</option>{cirOpts.map((v) => <option key={v}>{v}</option>)}</select>
-        <select className={'fsel' + (fSev ? ' act' : '')} value={fSev} onChange={(e) => setFSev(e.target.value as Severity | '')} aria-label="Severity">
-          <option value="">All severities</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="none">No issue</option></select>
+        <select className={'fsel' + (fSev ? ' act' : '')} value={fSev} onChange={(e) => setFSev(e.target.value as Severity | '')} aria-label="NETA priority">
+          <option value="">All severities</option>{NETA_ORDER.map((k) => <option key={k} value={k} title={NETA_DESC[k]}>{NETA_SHORT[k]}</option>)}</select>
         <input type="date" className={'fdate' + (from ? ' act' : '')} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
         <input type="date" className={'fdate' + (to ? ' act' : '')} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
       </div>
@@ -232,7 +234,7 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
     <div className="stats">
       <div><b>{st.poles}</b><small>Poles</small></div>
       <div><b style={{ color: SEV_COLOR.medium }}>{st.issues}</b><small>Issues</small></div>
-      <div><b style={{ color: SEV_COLOR.high }}>{st.high}</b><small>High</small></div>
+      <div><b style={{ color: SEV_COLOR.high }}>{st.high}</b><small title={NETA_DESC.high}>P1 Major</small></div>
       <div><b>{st.noGps}</b><small>No GPS</small></div>
     </div>
     {!loading && !err && photos.length === 0 && <div className="hint">{demo ? 'Demo data is unavailable right now — please try again shortly.' : staff ? 'No photos yet — use Upload to add some.' : 'No inspection photos yet.'}</div>}
@@ -380,7 +382,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
       {n > 1 && <div className="strip" ref={stripRef} role="listbox" aria-label="Photos at this pole">
         {list.map((p) => { const u = urls[p.thumb_path ?? p.storage_path]; return (
           <button key={p.id} role="option" aria-selected={p.id === photo.id} className={'th' + (p.id === photo.id ? ' on' : '')} onClick={() => onPick(p.id)}
-            title={(p.issue || (p.severity === 'none' ? 'No issue' : SEV_LABEL[p.severity])) + (isNadir(p) ? ' · nadir' : '')}>
+            title={(p.issue || NETA_PICK[p.severity]) + (isNadir(p) ? ' · nadir' : '')}>
             {u ? <img src={u} alt="" loading="lazy" /> : null}
             {p.severity !== 'none' && <i className="sv" style={{ background: SEV_COLOR[p.severity] }} />}
             {slotEm(slotOf(p))}
@@ -403,8 +405,10 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
       </div>}
       <div className="issue" style={{ color: s === 'none' ? '#9fd0f0' : SEV_COLOR[s], border: `1px solid ${SEV_COLOR[s]}`, background: SEV_COLOR[s] + '22' }}>
         <span className="dot" style={{ background: SEV_COLOR[s], margin: 0 }} />
-        {photo.issue || (s === 'none' ? 'No issue found' : 'Issue')}{s !== 'none' ? ` — ${SEV_LABEL[s]}` : ''}
+        {photo.issue ? `${photo.issue} — ${NETA_PICK[s]}` : NETA_PICK[s]}
       </div>
+      <div className="netadesc">{NETA_DESC[s]}</div>
+      {callouts.some((c) => c.temp_f != null) && <NetaDeltaReadout tags={callouts} />}
       <div className="g2">
         <div className="cell"><div className="l">Company</div><div className="v">{company}</div></div>
         <div className="cell"><div className="l">Territory</div><div className="v">{photo.territory ?? '—'}</div></div>
@@ -429,7 +433,7 @@ function Sheet({ db, pole, photo, onPick, onClose, company, pilot, canEdit, onEd
           : <span> {onSlot ? 'Set one photo here as 0° or 180° (Set angle above) to use it.' : 'None of the photos here is tagged 0° or 180° yet.'}</span>}</div>}
       {flightPlan && pole && <FlightPlanExport poles={[{ lat: flightPlan.lat, lng: flightPlan.lng }]} name={flightPlan.label} />}
       {lbOpen && <PhotoLightbox url={full} thumb={thumb} title={slotText(slotOf(photo)) + (n > 1 ? ' · photo ' + (idx + 1) + ' of ' + n : '')}
-        callouts={callouts} onClose={() => setLbOpen(false)} />}
+        callouts={callouts} thermal={photo.is_thermal} onClose={() => setLbOpen(false)} />}
       {canEdit && !confirmDel && <div className="btns">
         <button className="btn s" onClick={onEdit}>✏️ Edit</button>
         <button className="btn s" style={{ color: '#ff8a8a', borderColor: 'rgba(255,90,90,.5)' }} onClick={() => setConfirmDel(true)}>🗑 Delete photo</button>

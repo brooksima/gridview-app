@@ -3,6 +3,7 @@ import { BASE, LOGO, WEBSITE_URL } from '../lib/base';
 import { demoClient } from '../lib/supabase';
 import type { Company, Profile } from '../lib/types';
 import { SEV_COLOR } from '../lib/types';
+import { NETA_DESC, NETA_SHORT } from '../lib/neta';
 import MapView from './MapView';
 
 // Read-only viewer identity for the shared map component (no edit/upload/admin paths are reachable).
@@ -46,7 +47,7 @@ export default function DemoView() {
         <b>Welcome to the GridView live demo</b>
         <p>Real drone photos of distribution poles from a sample inspection. Tap a pin or cluster to see the photo and the finding.</p>
         <div className="dleg">
-          {(['high', 'medium', 'low', 'none'] as const).map((k) => <span key={k}><i style={{ background: SEV_COLOR[k] }} />{k === 'none' ? 'No issue' : k[0].toUpperCase() + k.slice(1)}</span>)}
+          {(['high', 'medium', 'low', 'none'] as const).map((k) => <span key={k}><i style={{ background: SEV_COLOR[k] }} /><span title={NETA_DESC[k]}>{NETA_SHORT[k]}</span></span>)}
         </div>
         <button className="btn p" onClick={closeIntro}>Explore the map</button>
         <LegalLinks />

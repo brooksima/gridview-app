@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { supabase } from '../lib/supabase';
 import type { Company, Photo, Severity } from '../lib/types';
 import { ISSUE_PRESETS, SEV_COLOR, DEMO_COMPANY_ID } from '../lib/types';
+import { NETA_DESC, NETA_PICK } from '../lib/neta';
 import { useTagValues } from '../lib/tags';
 
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -91,10 +92,11 @@ export default function EditPhoto({ photo, companies, onClose, onSaved }: { phot
       </div>
       <div className="two">
         <div className="fld"><label>Issue <small>(free text)</small></label><input value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe issue" /></div>
-        <div className="fld"><label>Severity</label>
+        <div className="fld"><label>NETA priority</label>
           <select value={severity} onChange={(e) => setSeverity(e.target.value as Severity)} style={{ color: severity === 'none' ? undefined : SEV_COLOR[severity] }}>
-            <option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
+            {(['none', 'low', 'medium', 'high'] as Severity[]).map((k) => <option key={k} value={k}>{NETA_PICK[k]}</option>)}</select></div>
       </div>
+      <p className="sub netadesc">{NETA_DESC[severity]}</p>
       <div className="lbl">Location <span style={{ textTransform: 'none', letterSpacing: 0 }}>drag the pin or tap the map</span></div>
       <div ref={mapEl} id="emap" style={{ height: 240, borderRadius: 14 }} />
       <div className="two">

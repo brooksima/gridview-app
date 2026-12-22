@@ -13,6 +13,7 @@ import {
 import { partsFor, MATERIAL, type Part } from '../lib/rusComponents';
 import Callouts, { CalloutLegend, LabelsToggle, useLabelsPref, type Callout } from './Callouts';
 import PhotoLightbox from './PhotoLightbox';
+import NetaDeltaReadout from './NetaDeltaReadout';
 import { loadCatalog, unitLookup, guessBulletin, descOf, type CatUnit } from '../lib/rusCatalog';
 import UnitPicker from './UnitPicker';
 
@@ -266,6 +267,7 @@ export default function InventoryReview({ db, profile, pole, company, inv: inv0,
         <span className="ptag">{viewLabel(cur)}</span>
         {calloutsFor(cur).length > 0 && <LabelsToggle on={labels} set={setLabels} count={calloutsFor(cur).length} thermal={cur.is_thermal} />}
         <button className="ivzoom" onClick={(e) => { e.stopPropagation(); setBig(cur); }} aria-label="Open photo full screen">⤢</button></div>
+      {cur.is_thermal && calloutsFor(cur).some((c) => c.temp_f != null) && <NetaDeltaReadout tags={calloutsFor(cur)} />}
       {labels && !place && calloutsFor(cur).length > 0 && <CalloutLegend className="ivlegend" callouts={calloutsFor(cur)} active={lgPick} onPick={setLgPick} />}
       {place && <p className="ivpickmsg">📍 Tap the <b>{placeName(place)}</b> on the photo. Use ⤢ for a bigger photo. <button className="lnkbtn" onClick={() => setPlace(null)}>Cancel</button></p>}
       <div className="strip ivstrip" aria-label="The pole's 0°, 180°, and thermal photos">
@@ -345,7 +347,7 @@ function BigPhoto({ db, p, thumb, callouts, onClose, onMove, onPlace, active, hi
   onMove?: (id: string, x: number, y: number) => void; onPlace?: (x: number, y: number) => void; active?: string | string[] | null; hint?: string }) {
   const [u, setU] = useState('');
   useEffect(() => { db.storage.from(BUCKET).createSignedUrl(p.storage_path, 3600).then(({ data }) => setU(data?.signedUrl ?? '')); }, [db, p]);
-  return <PhotoLightbox url={u || null} thumb={thumb} title={viewLabel(p)} callouts={callouts} onClose={onClose} onMove={onMove} onPlace={onPlace} active={active} hint={hint} />;
+  return <PhotoLightbox url={u || null} thumb={thumb} title={viewLabel(p)} callouts={callouts} thermal={p.is_thermal} onClose={onClose} onMove={onMove} onPlace={onPlace} active={active} hint={hint} />;
 }
 
 function viewLabel(p: Photo) {

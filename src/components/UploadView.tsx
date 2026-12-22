@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Company, Profile, Severity } from '../lib/types';
 import { ISSUE_PRESETS, SEV_COLOR } from '../lib/types';
+import { NETA_DESC, NETA_PICK } from '../lib/neta';
 import { makeThumb, readMeta, fmtTime } from '../lib/media';
 import { useTagValues } from '../lib/tags';
 import { currentPosition } from '../lib/geo';
@@ -153,11 +154,12 @@ export default function UploadView({ profile, companies, onUploaded, onFixBatch 
     </div>
     <div className="two">
       <div className="fld"><label htmlFor="uIss">Issue <small>(free text)</small></label><input id="uIss" value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe issue" /></div>
-      <div className="fld"><label htmlFor="uSev">Severity</label>
+      <div className="fld"><label htmlFor="uSev">NETA priority</label>
         <select id="uSev" value={severity} onChange={(e) => setSeverity(e.target.value as Severity)} style={{ color: severity === 'none' ? undefined : SEV_COLOR[severity] }}>
-          <option value="none">None</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+          {(['none', 'low', 'medium', 'high'] as Severity[]).map((k) => <option key={k} value={k}>{NETA_PICK[k]}</option>)}
         </select></div>
     </div>
+    <p className="sub netadesc">{NETA_DESC[severity]}</p>
 
     <div className="lbl">Photos to upload {items.length > 0 && <a role="button" tabIndex={0} onClick={clear}>Clear</a>}</div>
     {items.length === 0 && reading === 0 && <p className="sub">Take a photo or add drone photos above. Each one is placed on the map using its GPS.</p>}
