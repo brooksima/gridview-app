@@ -229,10 +229,6 @@ export default function MapView({ profile, companies, db = supabase, demo = fals
       <div className="res">{loading ? 'Loading photos…' : err ? <span style={{ color: '#ff8a8a' }}>{err}</span>
         : <><b>{filtered.length}</b> photos{filtered.length !== photos.length ? ` (of ${photos.length})` : ''} · <b>{st.poles}</b> pole{st.poles === 1 ? '' : 's'}</>}</div>
     </div>
-    {(staff || demo) && !loading && visible.length > 0 && <div className="djifp-map">
-      <FlightPlanExport compact poles={visible.map(({ pole }) => ({ lat: pole.lat, lng: pole.lng }))}
-        name={[fCir, fTerr].filter(Boolean).join(' ') || (fCo ? coName(fCo) : 'Visible poles')} />
-    </div>}
     <div className="stats">
       <div><b>{st.poles}</b><small>Poles</small></div>
       <div><b style={{ color: SEV_COLOR.medium }}>{st.issues}</b><small>Issues</small></div>

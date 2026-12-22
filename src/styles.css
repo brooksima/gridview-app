@@ -630,18 +630,9 @@ html.sun .co.k-defect .co-dot{fill:#d32f2f;stroke:#07121e}
 
 /* DJI Pilot 2 flight plan export */
 .djifp{margin-top:14px}
-.djifp-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px}
-.djifp-toggle small{font-weight:600;opacity:.8}
 .djifp-body{margin-top:10px;padding:12px;border-radius:14px;background:rgba(10,49,80,.55);border:1px solid rgba(142,160,196,.3)}
 .djifp-title{display:block;font-size:16px}
 .djifp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .djifp-grid .fld{margin-top:4px}
 .djifp-note{margin-top:10px;font-size:12.5px}
-/* right: 68px keeps the map's +/- zoom buttons (bottom right) tappable on phones */
-.djifp-map{position:absolute;left:12px;right:68px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:1000;max-width:420px}
-.djifp-map .djifp{margin-top:0}
-.djifp-map .djifp-toggle{background:rgba(2,31,51,.94);border:1px solid rgba(79,159,209,.35);backdrop-filter:blur(4px)}
-.djifp-map .djifp-body{background:rgba(2,31,51,.97);max-height:50vh;overflow-y:auto;margin-top:6px}
 html.sun .djifp-body{background:#f3f6fa;border-color:#b5c3d4}
-html.sun .djifp-map .djifp-toggle{background:#fff;border:1.5px solid #8ea3bd}
-html.sun .djifp-map .djifp-body{background:#fff}

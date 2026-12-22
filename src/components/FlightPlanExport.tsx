@@ -1,10 +1,9 @@
 import { useId, useState } from 'react';
 import { downloadFlightPlan, DEFAULT_POLE_HEIGHT_FT, DEFAULT_STANDOFF_FT, type FlightPole } from '../lib/djiKmz';
 
-/** Plain-language controls to download a DJI Pilot 2 flight plan (.kmz) for one pole or the poles on the map. */
-export default function FlightPlanExport({ poles, name, compact = false }: { poles: FlightPole[]; name: string; compact?: boolean }) {
+/** Plain-language controls to download a DJI Pilot 2 flight plan (.kmz) for one pole. */
+export default function FlightPlanExport({ poles, name }: { poles: FlightPole[]; name: string }) {
   const id = useId();
-  const [open, setOpen] = useState(!compact);
   const [height, setHeight] = useState(String(DEFAULT_POLE_HEIGHT_FT));
   const [standoff, setStandoff] = useState(String(DEFAULT_STANDOFF_FT));
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
@@ -24,10 +23,8 @@ export default function FlightPlanExport({ poles, name, compact = false }: { pol
   };
 
   return <div className="djifp">
-    {compact && <button className="btn s djifp-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-      🛩 DJI Pilot 2 flight plan (.kmz) <small>{open ? 'Hide' : 'Show'}</small></button>}
-    {open && <div className="djifp-body">
-      {!compact && <b className="djifp-title">🛩 DJI Pilot 2 flight plan</b>}
+    <div className="djifp-body">
+      <b className="djifp-title">🛩 DJI Pilot 2 flight plan</b>
       <p className="sub">Makes a flight route for the Matrice 4T: 5 photos per pole (north, east, south, west and top-down sides). Between poles the drone flies {Number(height) > 0 ? Number(height) + 25 : 70} ft high to clear the wires.</p>
       <div className="djifp-grid">
         <div className="fld"><label htmlFor={id + 'h'}>Pole height (ft)</label>
@@ -41,6 +38,6 @@ export default function FlightPlanExport({ poles, name, compact = false }: { pol
       {err && <div className="aerr" role="alert">{err}</div>}
       {msg && <div className="okmsg" role="status">{msg}</div>}
       <p className="sub djifp-note">Heights are measured from where the drone takes off. Always check the route on the controller before flying.</p>
-    </div>}
+    </div>
   </div>;
 }
