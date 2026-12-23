@@ -1343,3 +1343,16 @@ html.sun .gv-eyebrow, html.sun .gv-link-btn, html.sun .gv-auth-site { color: #b4
 html.sun .gv-demo-pill, html.sun .gv-dm-badge { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
 html.sun .gv-toast-ok { background: #ecfdf5; border-color: #10b981; color: #065f46; }
 html.sun .leaflet-control-zoom a { background: #ffffff !important; color: #0f172a !important; }
+
+/* Flagship report controls */
+.gv-report-flagship { border-color: var(--gold, #ffc627); }
+.gv-scope { display: flex; flex-wrap: wrap; gap: 6px; }
+.gv-scope-btn {
+  flex: 1 1 auto; min-height: 40px; padding: 8px 12px; border-radius: 10px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--txt); font: inherit; font-size: 13px; font-weight: 600;
+}
+.gv-scope-btn.on { background: rgba(255, 198, 39, 0.16); border-color: #ffc627; }
+.gv-scope-select {
+  width: 100%; min-height: 42px; padding: 8px 10px; border-radius: 10px; font: inherit; font-size: 13.5px;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--txt);
+}

@@ -25,9 +25,11 @@ import PoleDirectoryView from './PoleDirectoryView';
 import FleetAnalyticsView from './FleetAnalyticsView';
 import NetaReferenceView from './NetaReferenceView';
 import ReportsView from './ReportsView';
+import { buildFlagshipReport, openReportHtml } from '../lib/flagshipReport';
+import { loadRusUnits } from '../lib/inventory';
 import {
   AlertTriangleIcon, ChevronLeftIcon, ChevronRightIcon, ClipboardListIcon, CloseIcon,
-  CompassIcon, EditIcon, LayersIcon, MaximizeIcon, NavigationIcon, PlaneIcon,
+  CompassIcon, EditIcon, FileSpreadsheetIcon, LayersIcon, MaximizeIcon, NavigationIcon, PlaneIcon,
   SearchIcon, SlidersIcon, TrashIcon,
 } from './Icons';
 
@@ -524,6 +526,9 @@ export default function MapView({
         <ReportsView
           poles={poles}
           companies={companies}
+          db={db}
+          inv={inv}
+          staff={staff}
           demo={demo}
           onOpenInvExport={onOpenInvExport}
           onBackToMap={() => onSelectSection?.('map')}
@@ -541,6 +546,7 @@ export default function MapView({
         pilot={demo ? 'GridView UAS crew' : sel ? (sel.pilot_id && pilots[sel.pilot_id]) || '—' : ''}
         canEdit={!demo && !!sel && canEditPhoto(profile, sel)}
         onEdit={() => setEditing(sel)}
+        report={{ inv, companies, staff, demo }}
         flightPlan={(staff || demo) && selPole ? { lat: selPole.lat, lng: selPole.lng, label: [selPole.photos.find((p) => p.circuit)?.circuit, selPole.photos.find((p) => p.territory)?.territory].filter(Boolean).join(' ') || 'Pole' } : null}
         inventory={invAllowed && onCalloutPhoto ? { label: selInv ? STATUS_LABEL[selInv.status] : 'Not started', status: selInv?.status ?? 'draft', open: () => setInvOpen(true) } : null}
         defects={selInv ? inv.items.filter((i) => i.pole_id === selInv.id && i.kind === 'defect' && i.status !== 'rejected' && (staff || demo || i.status === 'confirmed')) : []}
@@ -631,9 +637,44 @@ function uniq(v: (string | null)[]) {
 
 type SheetTab = 'overview' | 'rus' | 'flight';
 
+function PoleReportButton({ db, pole, report }: { db: SupabaseClient; pole: Pole; report: { inv: { poles: InvPole[]; items: InvItem[]; anchors: InvAnchor[] }; companies: Company[]; staff: boolean; demo: boolean } }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const run = async () => {
+    if (busy) return;
+    setBusy(true); setMsg('');
+    let pre: Window | null = null;
+    try { pre = window.open('', '_blank'); if (pre) pre.document.write('<!doctype html><title>Preparing report…</title><body style="font-family:Arial;background:#0d1b2a;color:#fff;padding:30px">Preparing your GridView report…</body>'); } catch { pre = null; }
+    try {
+      const units = await loadRusUnits(db).catch(() => []);
+      const r = await buildFlagshipReport({ poles: [pole], companies: report.companies, inv: report.inv, db, demo: report.demo, staff: report.staff, scopeLabel: 'Single pole', units, onProgress: setMsg });
+      const how = openReportHtml(r.html, r.filename, pre);
+      setMsg(how === 'opened' ? '' : 'Pop-ups blocked: report downloaded as ' + r.filename);
+    } catch (e) {
+      try { pre?.close(); } catch { /* ignore */ }
+      setMsg('Could not build the report: ' + ((e as Error).message || 'unknown error'));
+    } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <button type="button" className="gv-fp-shortcut" disabled={busy} onClick={run}>
+        <span className="gv-inv-l">
+          <FileSpreadsheetIcon size={17} />
+          <span>
+            <b>{busy ? (msg || 'Building report…') : 'Pole Inspection Report (PDF)'}</b>
+            <small>Flagship GridView report for this pole · RGB + thermal · print or save as PDF</small>
+          </span>
+        </span>
+        <ChevronRightIcon size={16} />
+      </button>
+      {!busy && msg && <span className="gv-muted">{msg}</span>}
+    </>
+  );
+}
+
 function Sheet({
   db, pole, photo, onPick, onClose, company, pilot, canEdit, onEdit, onDeleted,
-  inventory, defects = [], invHint, angles, onSlot, callouts, flightPlan,
+  inventory, defects = [], invHint, angles, onSlot, callouts, flightPlan, report,
 }: {
   db: SupabaseClient;
   pole: Pole | null;
@@ -652,6 +693,7 @@ function Sheet({
   onDeleted: (id: string) => void;
   inventory: { label: string; status: string; open: () => void } | null;
   flightPlan?: { lat: number; lng: number; label: string } | null;
+  report?: { inv: { poles: InvPole[]; items: InvItem[]; anchors: InvAnchor[] }; companies: Company[]; staff: boolean; demo: boolean } | null;
 }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const urlsRef = useRef(urls); urlsRef.current = urls;
@@ -898,6 +940,8 @@ function Sheet({
                     )}
                   </div>
                 )}
+
+                {report && pole && <PoleReportButton db={db} pole={pole} report={report} />}
 
                 {flightPlan && pole && (
                   <button type="button" className="gv-fp-shortcut" onClick={() => setTab('flight')}>
